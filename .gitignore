@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+.env/
+.env
+.python-version
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# PyInstaller (keep the .spec in repo; do NOT ignore it)
+# *.spec  # intentionally not ignored
+
+# Test/Type caches
+.pytest_cache/
+.mypy_cache/
+.pyre/
+
+# Logs
+*.log
+
+# Editors/IDE
+.vscode/
+.idea/
+*.iml
+
+# OS/OneDrive
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*
+
+# Misc
+*.bak
+*.tmp
+*.swp
