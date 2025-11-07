@@ -135,8 +135,9 @@ def _norm_amount(a):
     except Exception:
         return str(a)
 
-def build_doc_key(doc_no, date_str, cust_id, amount):
-    return f"{str(doc_no or '').strip()}|{_norm_date(date_str)}|{str(cust_id or '').strip()}|{_norm_amount(amount)}"
+def build_doc_key(doc_no, date_str, cust_id, amount=None):
+    # Amount is intentionally ignored to keep keys stable even when Amount is not exported
+    return f"{str(doc_no or '').strip()}|{_norm_date(date_str)}|{str(cust_id or '').strip()}"
 
 # Ingest a reviewed Excel (same layout as we export) to update corrections memory
 def ingest_reviewed_xlsx(review_xlsx_path):
@@ -166,7 +167,7 @@ def ingest_reviewed_xlsx(review_xlsx_path):
                 if pd.isna(val) or val == "":
                     continue
                 # Normalize money-like columns to float
-                if base in ("Amount","0-30","31-45","45-60","60-90","91+"):
+                if base in ("0-30","31-45","45-60","60-90","91+"):
                     try:
                         val = float(str(val).replace("(", "-").replace(")", "").replace("$", "").replace(",", ""))
                     except Exception:
@@ -179,10 +180,7 @@ def ingest_reviewed_xlsx(review_xlsx_path):
                     doc_no = r.get('Document Number')
                     date_str = r.get('Date')
                     cust_id = r.get('Customer ID')
-                    amt_for_key = r.get('Amount')
-                    if pd.isna(amt_for_key) or amt_for_key == "":
-                        amt_for_key = r.get('Amount_Corrected')
-                    dkey = build_doc_key(doc_no, date_str, cust_id, amt_for_key)
+                    dkey = build_doc_key(doc_no, date_str, cust_id)
                     if dkey:
                         corr.setdefault('by_doc_key', {})[dkey] = {"fix": fixes}
                 except Exception:
@@ -408,7 +406,6 @@ try:
                     "Document Number": doc_number,
                     "Type": doc_type,
                     "Date": doc_date,
-                    "Amount": amount,
                     "Discount": discount,
                     "Writeoff": writeoff,
                     "0-30": col_0_30,
@@ -435,7 +432,7 @@ try:
             return float(str(x).replace("(", "-").replace(")", "").replace("$", "").replace(",", ""))
         except:
             return pd.NA
-    for c in ["Amount","Discount","Writeoff","0-30","31-45","45-60","60-90","91+"]:
+    for c in ["Discount","Writeoff","0-30","31-45","45-60","60-90","91+"]:
         if c in df.columns:
             df[c] = df[c].apply(parse_money)
 
@@ -469,15 +466,7 @@ try:
     # Basic validations to flag rows for review
     def _validate_row(row):
         try:
-            # sum of buckets ~ Amount
-            buckets = [row.get(c) for c in ["0-30","31-45","45-60","60-90","91+"] if c in row]
-            buckets = [v for v in buckets if pd.notna(v)]
-            amt = row.get("Amount")
-            if pd.notna(amt) and buckets:
-                s = sum(buckets)
-                if pd.notna(s) and abs(float(amt) - float(s)) > 0.01:
-                    return True
-            # missing name when ID present
+            # Basic validation: missing name when ID present
             if row.get('Customer ID') and not row.get('Customer Name'):
                 return True
         except Exception:
@@ -492,7 +481,7 @@ try:
 
     # Build Review sheet (exclude totals; add _Corrected columns for training)
     review_cols_base = [
-        'Signature','Customer ID','Customer Name','Document Number','Type','Date','Amount','0-30','31-45','45-60','60-90','91+','Page','RawLine','Needs Review'
+        'Signature','Customer ID','Customer Name','Document Number','Type','Date','0-30','31-45','45-60','60-90','91+','Page','RawLine','Needs Review'
     ]
     df_for_review = df.copy()
     # Drop rows that will be totals later by detecting a literal 'Totals' in Customer ID after we add it; here we don't have it yet.
@@ -506,8 +495,16 @@ try:
                 pass
 
     # Add totals row at bottom for money columns
-    money_cols_keep = [c for c in ["Amount","0-30","31-45","45-60","60-90","91+"] if c in df.columns]
+    money_cols_keep = [c for c in ["0-30","31-45","45-60","60-90","91+"] if c in df.columns]
     totals_row = {col: (df[col].sum(skipna=True) if col in money_cols_keep else "") for col in df.columns}
+    # Additionally, place the grand total (sum of aging buckets) into the 5th column of the totals row
+    try:
+        if len(df.columns) >= 10 and money_cols_keep:
+            grand_total = sum((df[col].sum(skipna=True) for col in money_cols_keep))
+            fifth_col_name = df.columns[4]
+            totals_row[fifth_col_name] = grand_total
+    except Exception:
+        pass
     # Put label in ID column to indicate totals row
     if "Customer ID" in totals_row:
         totals_row["Customer ID"] = "Totals"
@@ -530,8 +527,8 @@ try:
             if c not in df_rev.columns:
                 df_rev[c] = pd.NA
         df_rev = df_rev[review_cols_base]
-        # Add editable corrected columns
-        corrected_targets = ['Customer Name','Type','Date','Amount','0-30','31-45','45-60','60-90','91+']
+        # Add editable corrected columns (Amount removed by request)
+        corrected_targets = ['Customer Name','Type','Date','0-30','31-45','45-60','60-90','91+']
         for t in corrected_targets:
             df_rev[f"{t}_Corrected"] = pd.NA
         df_rev['Review Comments'] = ""
@@ -552,7 +549,7 @@ try:
 
     # Try saving; if the target file is open/locked, save with a numeric suffix
     def write_formatted_excel_both(df_parsed, df_review, path_):
-        money_cols = ["Amount","0-30","31-45","45-60","60-90","91+"]
+        money_cols = ["0-30","31-45","45-60","60-90","91+"]
         try:
             with pd.ExcelWriter(path_, engine="xlsxwriter") as writer:
                 # Parsed sheet with formatting
