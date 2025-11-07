@@ -11,7 +11,7 @@ import os
 import sys
 import runpy
 
-APP_TITLE = "GP Export Extraction"
+APP_TITLE = "GP Export Parser"
 
 
 def resource_path(relative_path: str) -> str:
@@ -77,8 +77,8 @@ class GPExportApp(tk.Tk):
         # Radio buttons
         radios = ttk.Frame(frm)
         radios.pack(pady=(0, pad))
-        ttk.Radiobutton(radios, text="AR File", value="AR", variable=self.mode_var).pack(side=tk.LEFT, padx=8)
-        ttk.Radiobutton(radios, text="AP File", value="AP", variable=self.mode_var).pack(side=tk.LEFT, padx=8)
+        ttk.Radiobutton(radios, text="Detailed (AR)", value="AR", variable=self.mode_var).pack(side=tk.LEFT, padx=8)
+        ttk.Radiobutton(radios, text="Summary (AP)", value="AP", variable=self.mode_var).pack(side=tk.LEFT, padx=8)
 
         # Select button
         self.select_btn = ttk.Button(frm, text="Select PDF", command=self.on_select_pdf)
