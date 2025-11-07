@@ -80,7 +80,6 @@ class GPExportApp(tk.Tk):
         ttk.Radiobutton(radios, text="Detailed (AR)", value="AR", variable=self.mode_var).pack(side=tk.LEFT, padx=8)
         ttk.Radiobutton(radios, text="Summary (AP)", value="AP", variable=self.mode_var).pack(side=tk.LEFT, padx=8)
 
-
         # Select button
         self.select_btn = ttk.Button(frm, text="Select PDF", command=self.on_select_pdf)
         self.select_btn.pack(pady=(0, pad))

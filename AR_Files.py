@@ -1,6 +1,8 @@
 import pdfplumber, re, pandas as pd
 from collections import defaultdict
 import os
+import json
+import hashlib
 
 # Let the user choose a PDF file; fallback to console input if GUI not available
 pdf_path = None
@@ -36,6 +38,161 @@ if not pdf_path:
         pdf_path = ""
 
 rows = []
+
+# --- Corrections memory (training) helpers ---
+CORR_FILENAME = "ar_corrections.json"
+
+def _corrections_path():
+    try:
+        base_dir = os.path.abspath(os.path.dirname(__file__))
+    except Exception:
+        base_dir = os.getcwd()
+    return os.path.join(base_dir, CORR_FILENAME)
+
+def load_corrections():
+    path = _corrections_path()
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and "entries" in data:
+                return data
+        except Exception:
+            pass
+    return {"schema_version": 1, "entries": {}}
+
+def load_corrections_merged(pdf_dir=None):
+    # Merge corrections from app folder and, if provided, the PDF folder
+    merged = {"schema_version": 1, "entries": {}, "by_doc_key": {}}
+    paths = []
+    try:
+        paths.append(_corrections_path())
+    except Exception:
+        pass
+    if pdf_dir:
+        try:
+            paths.insert(0, os.path.join(pdf_dir, CORR_FILENAME))  # prefer sibling to PDF
+        except Exception:
+            pass
+    for p in paths:
+        try:
+            if os.path.isfile(p):
+                with open(p, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    if "entries" in data:
+                        merged["entries"].update(data.get("entries", {}))
+                    if "by_doc_key" in data:
+                        merged["by_doc_key"].update(data.get("by_doc_key", {}))
+        except Exception:
+            continue
+    return merged
+
+def save_corrections_prefer_pdf(data, pdf_dir=None):
+    # Prefer saving next to the PDF; fall back to app folder
+    paths = []
+    if pdf_dir:
+        paths.append(os.path.join(pdf_dir, CORR_FILENAME))
+    paths.append(_corrections_path())
+    for p in paths:
+        try:
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            return True
+        except Exception:
+            continue
+    return False
+
+def save_corrections(data):
+    path = _corrections_path()
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+def row_signature_from_values(doc_no, date_str, cust_id, rawline):
+    # Use multiple fields for stability; include a hash of RawLine to disambiguate duplicates
+    raw_hash = hashlib.sha1((rawline or "").encode("utf-8", errors="ignore")).hexdigest()[:10]
+    key = f"{doc_no or ''}|{date_str or ''}|{cust_id or ''}|{raw_hash}"
+    return hashlib.sha1(key.encode("utf-8", errors="ignore")).hexdigest()
+
+def _norm_date(d):
+    try:
+        dt = pd.to_datetime(d, errors='coerce')
+        if pd.isna(dt):
+            return str(d or '').strip()
+        return str(dt.date())  # YYYY-MM-DD
+    except Exception:
+        return str(d or '').strip()
+
+def _norm_amount(a):
+    try:
+        if a is None or a == "" or (isinstance(a, float) and pd.isna(a)):
+            return ""
+        val = float(str(a).replace("(", "-").replace(")", "").replace("$", "").replace(",", ""))
+        return f"{val:.2f}"
+    except Exception:
+        return str(a)
+
+def build_doc_key(doc_no, date_str, cust_id, amount):
+    return f"{str(doc_no or '').strip()}|{_norm_date(date_str)}|{str(cust_id or '').strip()}|{_norm_amount(amount)}"
+
+# Ingest a reviewed Excel (same layout as we export) to update corrections memory
+def ingest_reviewed_xlsx(review_xlsx_path):
+    try:
+        if not os.path.isfile(review_xlsx_path):
+            return False
+        xls = pd.ExcelFile(review_xlsx_path)
+        if "Review" not in xls.sheet_names:
+            return False
+        df_rev = pd.read_excel(review_xlsx_path, sheet_name="Review")
+        if df_rev.empty:
+            return False
+        # Identify corrected columns
+        corrected_cols = [c for c in df_rev.columns if c.endswith("_Corrected")]
+        if not corrected_cols or "Signature" not in df_rev.columns:
+            return False
+        corr = load_corrections_merged(os.path.dirname(review_xlsx_path))
+        updated = False
+        for _, r in df_rev.iterrows():
+            sig = str(r.get("Signature") or "").strip()
+            if not sig:
+                continue
+            fixes = {}
+            for cc in corrected_cols:
+                base = cc[:-10]  # strip _Corrected
+                val = r.get(cc)
+                if pd.isna(val) or val == "":
+                    continue
+                # Normalize money-like columns to float
+                if base in ("Amount","0-30","31-45","45-60","60-90","91+"):
+                    try:
+                        val = float(str(val).replace("(", "-").replace(")", "").replace("$", "").replace(",", ""))
+                    except Exception:
+                        pass
+                fixes[base] = val
+            if fixes:
+                corr.setdefault("entries", {})[sig] = {"fix": fixes}
+                # Also store by a more stable document key as a fallback
+                try:
+                    doc_no = r.get('Document Number')
+                    date_str = r.get('Date')
+                    cust_id = r.get('Customer ID')
+                    amt_for_key = r.get('Amount')
+                    if pd.isna(amt_for_key) or amt_for_key == "":
+                        amt_for_key = r.get('Amount_Corrected')
+                    dkey = build_doc_key(doc_no, date_str, cust_id, amt_for_key)
+                    if dkey:
+                        corr.setdefault('by_doc_key', {})[dkey] = {"fix": fixes}
+                except Exception:
+                    pass
+                updated = True
+        if updated:
+            save_corrections_prefer_pdf(corr, os.path.dirname(review_xlsx_path))
+        return updated
+    except Exception:
+        return False
 
 date_re = re.compile(r"(?:\d{4}[-\/]\d{2}[-\/]\d{2}|\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4})")
 money_re = re.compile(r"\(?-?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?")
@@ -269,6 +426,7 @@ try:
             df['Customer Name'] = df.groupby('Customer ID')['Customer Name'].transform(lambda s: s.ffill().bfill())
     except Exception:
         pass
+
     # parse money columns
     def parse_money(x):
         try:
@@ -280,13 +438,73 @@ try:
     for c in ["Amount","Discount","Writeoff","0-30","31-45","45-60","60-90","91+"]:
         if c in df.columns:
             df[c] = df[c].apply(parse_money)
-    # Remove unwanted columns before export
-    for drop_col in ["RawLine", "Discount", "Writeoff"]:
+
+    # Ingest any sibling Reviewed workbook BEFORE applying corrections so same-run fixes take effect
+    try:
+        base_name = os.path.splitext(os.path.basename(pdf_path))[0]
+        out_dir = os.path.dirname(pdf_path) or "."
+        reviewed_path = os.path.join(out_dir, f"{base_name}_Parsed_Reviewed.xlsx")
+        ingest_reviewed_xlsx(reviewed_path)
+    except Exception:
+        pass
+
+    # Apply saved corrections (training memory) before validations/export
+    applied_count = 0
+    try:
+        if not df.empty:
+            df['Signature'] = df.apply(lambda r: row_signature_from_values(r.get('Document Number'), r.get('Date'), r.get('Customer ID'), r.get('RawLine')), axis=1)
+            corr = load_corrections_merged(os.path.dirname(pdf_path))
+            entries = corr.get('entries', {}) if isinstance(corr, dict) else {}
+            if entries:
+                for i, r in df.iterrows():
+                    sig = r.get('Signature')
+                    if sig in entries:
+                        for k, v in entries[sig].get('fix', {}).items():
+                            if k in df.columns:
+                                df.at[i, k] = v
+                                applied_count += 1
+    except Exception:
+        pass
+
+    # Basic validations to flag rows for review
+    def _validate_row(row):
+        try:
+            # sum of buckets ~ Amount
+            buckets = [row.get(c) for c in ["0-30","31-45","45-60","60-90","91+"] if c in row]
+            buckets = [v for v in buckets if pd.notna(v)]
+            amt = row.get("Amount")
+            if pd.notna(amt) and buckets:
+                s = sum(buckets)
+                if pd.notna(s) and abs(float(amt) - float(s)) > 0.01:
+                    return True
+            # missing name when ID present
+            if row.get('Customer ID') and not row.get('Customer Name'):
+                return True
+        except Exception:
+            return True
+        return False
+
+    try:
+        if not df.empty:
+            df['Needs Review'] = df.apply(_validate_row, axis=1)
+    except Exception:
+        pass
+
+    # Build Review sheet (exclude totals; add _Corrected columns for training)
+    review_cols_base = [
+        'Signature','Customer ID','Customer Name','Document Number','Type','Date','Amount','0-30','31-45','45-60','60-90','91+','Page','RawLine','Needs Review'
+    ]
+    df_for_review = df.copy()
+    # Drop rows that will be totals later by detecting a literal 'Totals' in Customer ID after we add it; here we don't have it yet.
+
+    # Remove unwanted columns before final export sheet
+    for drop_col in ["RawLine", "Discount", "Writeoff", "Signature"]:
         if drop_col in df.columns:
             try:
                 df = df.drop(columns=[drop_col])
             except Exception:
                 pass
+
     # Add totals row at bottom for money columns
     money_cols_keep = [c for c in ["Amount","0-30","31-45","45-60","60-90","91+"] if c in df.columns]
     totals_row = {col: (df[col].sum(skipna=True) if col in money_cols_keep else "") for col in df.columns}
@@ -300,24 +518,54 @@ try:
         df = pd.concat([df, pd.DataFrame([totals_row])], ignore_index=True)
     except Exception:
         pass
+
+    # Prepare Review DataFrame with corrected columns
+    try:
+        # Exclude totals row
+        df_rev = df_for_review.copy()
+        if 'Customer ID' in df_rev.columns:
+            df_rev = df_rev[df_rev['Customer ID'] != 'Totals']
+        # Ensure columns exist
+        for c in review_cols_base:
+            if c not in df_rev.columns:
+                df_rev[c] = pd.NA
+        df_rev = df_rev[review_cols_base]
+        # Add editable corrected columns
+        corrected_targets = ['Customer Name','Type','Date','Amount','0-30','31-45','45-60','60-90','91+']
+        for t in corrected_targets:
+            df_rev[f"{t}_Corrected"] = pd.NA
+        df_rev['Review Comments'] = ""
+    except Exception:
+        df_rev = pd.DataFrame()
+
     # Build output file paths next to the input PDF, with "_Parsed" appended to the base name
     base_name = os.path.splitext(os.path.basename(pdf_path))[0]
     out_dir = os.path.dirname(pdf_path) or "."
     out_path = os.path.join(out_dir, f"{base_name}_Parsed.xlsx")
+
+    # Try ingesting a sibling Reviewed file to update corrections memory (from a prior run)
+    try:
+        reviewed_path = os.path.join(out_dir, f"{base_name}_Parsed_Reviewed.xlsx")
+        ingest_reviewed_xlsx(reviewed_path)
+    except Exception:
+        pass
+
     # Try saving; if the target file is open/locked, save with a numeric suffix
-    def write_formatted_excel(df_, path_, money_cols, sheet_name="Sheet1"):
+    def write_formatted_excel_both(df_parsed, df_review, path_):
+        money_cols = ["Amount","0-30","31-45","45-60","60-90","91+"]
         try:
             with pd.ExcelWriter(path_, engine="xlsxwriter") as writer:
-                df_.to_excel(writer, index=False, sheet_name=sheet_name)
+                # Parsed sheet with formatting
+                sheet_parsed = "Parsed"
+                df_parsed.to_excel(writer, index=False, sheet_name=sheet_parsed)
                 workbook = writer.book
-                worksheet = writer.sheets[sheet_name]
+                ws = writer.sheets[sheet_parsed]
                 cur_fmt = workbook.add_format({"num_format": "$#,##0.00;[Red]-$#,##0.00"})
                 center_fmt = workbook.add_format({"align": "center"})
-                bold_top_fmt = workbook.add_format({"bold": True, "top": 2})  # bold with medium top border
-                # Determine index of totals row in the worksheet (0-based row index inside sheet)
-                totals_row_idx = len(df_)  # +1 for header later when applying set_row
-                for idx, col in enumerate(df_.columns):
-                    series = df_[col]
+                bold_top_fmt = workbook.add_format({"bold": True, "top": 2})
+                totals_row_idx = len(df_parsed)
+                for idx, col in enumerate(df_parsed.columns):
+                    series = df_parsed[col]
                     if col in money_cols:
                         def disp_len(v):
                             try:
@@ -328,34 +576,39 @@ try:
                                 s = str(v)
                                 return len(s)
                         max_len = max(len(str(col)), max((disp_len(v) for v in series), default=0)) + 2
-                        worksheet.set_column(idx, idx, max_len, cur_fmt)
+                        ws.set_column(idx, idx, max_len, cur_fmt)
                     else:
                         def text_len(v):
                             s = "" if pd.isna(v) else str(v)
                             return len(s)
                         max_len = max(len(str(col)), max((text_len(v) for v in series), default=0)) + 2
-                        # Center align specific columns
                         if col in ("Page", "Type", "Date"):
-                            worksheet.set_column(idx, idx, max_len, center_fmt)
+                            ws.set_column(idx, idx, max_len, center_fmt)
                         else:
-                            worksheet.set_column(idx, idx, max_len)
-                # Apply bold format with top border to totals row
-                # In xlsxwriter, rows are 0-based and pandas writes header at row 0; totals row is at index len(df_)
-                worksheet.set_row(totals_row_idx, None, bold_top_fmt)
+                            ws.set_column(idx, idx, max_len)
+                ws.set_row(totals_row_idx, None, bold_top_fmt)
+                # Review sheet (simple formatting)
+                if df_review is not None and not df_review.empty:
+                    sheet_rev = "Review"
+                    df_review.to_excel(writer, index=False, sheet_name=sheet_rev)
+                    ws2 = writer.sheets[sheet_rev]
+                    # set widths modestly
+                    for idx, col in enumerate(df_review.columns):
+                        ws2.set_column(idx, idx, min(max(12, len(str(col)) + 2), 60))
                 return
         except Exception:
             with pd.ExcelWriter(path_, engine="openpyxl") as writer:
-                df_.to_excel(writer, index=False, sheet_name=sheet_name)
-                ws = writer.sheets[sheet_name]
+                sheet_parsed = "Parsed"
+                df_parsed.to_excel(writer, index=False, sheet_name=sheet_parsed)
+                ws = writer.sheets[sheet_parsed]
                 from openpyxl.utils import get_column_letter
                 from openpyxl.styles import Alignment, Border, Side, Font
-                # Determine totals row number in Excel (1-based), including header
-                totals_row_num = len(df_) + 1  # header is row 1; data rows start at 2; totals is last data row
-                for j, col in enumerate(df_.columns, start=1):
+                totals_row_num = len(df_parsed) + 1
+                for j, col in enumerate(df_parsed.columns, start=1):
                     col_letter = get_column_letter(j)
                     if col in money_cols:
                         num_fmt = '"$"#,##0.00;[Red]-"$"#,##0.00'
-                        for i in range(2, len(df_) + 2):
+                        for i in range(2, len(df_parsed) + 2):
                             cell = ws.cell(row=i, column=j)
                             cell.number_format = num_fmt
                         def disp_len(v):
@@ -366,41 +619,47 @@ try:
                             except Exception:
                                 s = str(v)
                                 return len(s)
-                        max_len = max(len(str(col)), max((disp_len(v) for v in df_[col]), default=0)) + 2
+                        max_len = max(len(str(col)), max((disp_len(v) for v in df_parsed[col]), default=0)) + 2
                     else:
                         def text_len(v):
                             s = "" if pd.isna(v) else str(v)
                             return len(s)
-                        max_len = max(len(str(col)), max((text_len(v) for v in df_[col]), default=0)) + 2
+                        max_len = max(len(str(col)), max((text_len(v) for v in df_parsed[col]), default=0)) + 2
                     ws.column_dimensions[col_letter].width = max_len
-                    # Center align specific columns
                     if col in ("Page", "Type", "Date"):
-                        for i in range(2, len(df_) + 2):
+                        for i in range(2, len(df_parsed) + 2):
                             ws.cell(row=i, column=j).alignment = Alignment(horizontal="center")
-                # Make totals row distinct: bold with top border
+                # totals styling
                 top_side = Side(style="medium")
-                for j in range(1, len(df_.columns) + 1):
+                for j in range(1, len(df_parsed.columns) + 1):
                     cell = ws.cell(row=totals_row_num, column=j)
                     cell.font = Font(bold=True)
-                    # Preserve number format in money columns
                     if ws.cell(row=2, column=j).number_format:
                         cell.number_format = ws.cell(row=2, column=j).number_format
-                    # Apply top border
                     b = cell.border or Border()
                     cell.border = Border(top=top_side, left=b.left, right=b.right, bottom=b.bottom)
-    def try_save(df_, xlsx):
-        money_columns = ["Amount","0-30","31-45","45-60","60-90","91+"]
-        write_formatted_excel(df_, xlsx, money_columns)
+                # Review sheet simple
+                if df_review is not None and not df_review.empty:
+                    sheet_rev = "Review"
+                    df_review.to_excel(writer, index=False, sheet_name=sheet_rev)
+                    ws2 = writer.sheets[sheet_rev]
+                    for j, col in enumerate(df_review.columns, start=1):
+                        col_letter = get_column_letter(j)
+                        ws2.column_dimensions[col_letter].width = min(max(12, len(str(col)) + 2), 60)
+
+    def try_save_both(df_parsed, df_review, xlsx):
+        write_formatted_excel_both(df_parsed, df_review, xlsx)
+
     try:
-        try_save(df, out_path)
-        result = {"excel": out_path, "rows": len(df)}
+        try_save_both(df, df_rev, out_path)
+        result = {"excel": out_path, "rows": len(df), "applied_corrections": applied_count}
     except PermissionError:
         base = os.path.splitext(out_path)[0]
         saved = False
         for i in range(1, 100):
             alt_xlsx = f"{base}_v{i}.xlsx"
             try:
-                try_save(df, alt_xlsx)
+                try_save_both(df, df_rev, alt_xlsx)
                 result = {"excel": alt_xlsx, "rows": len(df), "note": "Original file locked; saved with version suffix."}
                 saved = True
                 break
@@ -415,7 +674,7 @@ try:
             for i in range(1, 100):
                 alt_xlsx = f"{base}_v{i}.xlsx"
                 try:
-                    try_save(df, alt_xlsx)
+                    try_save_both(df, df_rev, alt_xlsx)
                     result = {"excel": alt_xlsx, "rows": len(df), "note": "Original file locked; saved with version suffix."}
                     break
                 except Exception:
