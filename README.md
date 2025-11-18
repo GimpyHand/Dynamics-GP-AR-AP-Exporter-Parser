@@ -6,7 +6,6 @@ A small Windows desktop utility to extract data from GP (Dynamics GP) Aged AR/AP
 - Build: PyInstaller (spec file included)
 - Target users: finance/accounting teams exporting AR/AP PDFs from GP
 
-
 ## Features
 - AR mode (Aged AR Listing-style PDFs)
   - Parses customer, document details, dates, and amounts
@@ -18,7 +17,6 @@ A small Windows desktop utility to extract data from GP (Dynamics GP) Aged AR/AP
   - Exports formatted Excel with currency formatting and a totals row
   - Output file name: <BaseName>_parsed.xlsx (note lowercase p)
 - Friendly UI: choose AR/AP, select PDF, and see a completion dialog with row count and a small animation
-
 
 ## Getting Started (Run from source)
 1. Install Python 3.10+ for Windows (recommended) and ensure “py”/“python” is on PATH.
@@ -35,11 +33,9 @@ Notes
 - If Excel reports are open/locked, AR mode automatically retries with _vN suffix.
 - The app attempts to detect dates and apply reasonable aging bucket logic; PDFs with significantly different layouts may parse less accurately.
 
-
 ## Using the Packaged EXE
 - If you have a packaged build (dist/GP Export Extraction.exe or a Release zip), just double-click the EXE.
 - No Python installation required on the target machine.
-
 
 ## Build and Release
 Two ways to build with PyInstaller:
@@ -61,7 +57,6 @@ Automated build script (preferred on Windows)
   - dist/GP Export Extraction.exe (or onedir variant)
   - release/GP-Export-Extraction-<Version>-win.zip (upload this in a GitHub Release)
 
-
 ## Files of Interest
 - main.py — Tkinter GUI launcher.
 - AR_Files.py — AR parsing/export logic.
@@ -69,7 +64,6 @@ Automated build script (preferred on Windows)
 - GP Export Extraction.spec — PyInstaller spec (includes icons and GIF in the bundle).
 - build.ps1 — Windows build/packaging script.
 - icon.ico, icon.png — app icons.
-
 
 ## Requirements
 - Windows 10/11.
@@ -104,7 +98,7 @@ Automated build script (preferred on Windows)
    - Rows corrected once will be corrected automatically in future.
 
 ### Notes
-- Fields supported for correction memory: `Customer Name`, `Type`, `Date`, `Amount`, and the aging buckets `0-30`, `31-45`, `45-60`, `60-90`, `91+`.
+- Fields supported for correction memory: `Customer Name`, `Type`, `Date`, and the aging buckets `0-30`, `31-45`, `45-60`, `60-90`, `91+`.
 - Money values in corrections can be typed as numbers (preferred) or with `$`/commas/parentheses; the ingester normalizes them.
 - The `Parsed` sheet hides helper columns (`RawLine`, `Signature`) but the `Review` sheet includes them for accurate matching.
 - Validations: a `Needs Review` column flags common inconsistencies (e.g., bucket sum != Amount). You can still correct any row even if not flagged.
@@ -127,18 +121,9 @@ Automated build script (preferred on Windows)
 - Parsing accuracy: These scripts rely on text extraction from PDFs via pdfplumber. If your report layout is different (headers/columns vary), results may need validation. Consider sharing a sample layout for adjustment.
 - No dancing.gif or icons in dialogs when running from source: Ensure the working directory contains icon.ico, icon.png, and dancing.gif (PyInstaller bundles these automatically in the EXE build).
 
-
 ## Privacy & Data Handling
 - PDFs are processed locally; no data leaves your machine.
 - Output files are created in the same directory as the input PDF.
-
-
-## Changelog
-- v1.0.0 (2025-08-15)
-  - Initial public/internal release with AR/AP parsing and Excel export
-  - GUI with AR/AP selection and success dialog
-  - PyInstaller spec and Windows build script (build.ps1)
-
 
 ## License / Usage
 - Internal company use only.

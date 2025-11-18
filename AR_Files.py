@@ -17,7 +17,7 @@ try:
         from tkinter import filedialog
         root = tk.Tk()
         root.withdraw()
-        pdf_path = filedialog.askopenfilename(title="Select AR PDF", filetypes=[["PDF files", "*.pdf"], ["All files", "*.*"]])
+        pdf_path = filedialog.askopenfilename(title="Select AR PDF", filetypes=[["PDF files", "*.pdf"]])
         try:
             root.update()
         except Exception:
@@ -28,7 +28,7 @@ try:
             except Exception:
                 pass
 except Exception:
-    # tkinter may not be available (e.g., headless). We'll fallback to input below.
+    # tkinter may not be available (e.g., headless). Fallback to input below.
     pass
 
 if not pdf_path:
@@ -233,19 +233,232 @@ try:
                 report_end_date = pd.Timestamp.today().normalize()
             except Exception:
                 report_end_date = None
+        # --- Global pre-pass: detect stable column centers across the whole PDF ---
+        global_col_centers = {}
+        try:
+            centers_accum = {"0-30": [], "31-45": [], "45-60": [], "60-90": [], "91+": []}
+            money_x_all = []
+            for _pnum, _page in enumerate(pdf.pages, start=1):
+                try:
+                    _words = _page.extract_words(x_tolerance=2, y_tolerance=2, keep_blank_chars=False)
+                except Exception:
+                    _words = []
+                if not _words:
+                    continue
+                # Build lines like main pass
+                _lines_map = {}
+                for _w in _words:
+                    _key = int(round(_w.get("top", 0)))
+                    _lines_map.setdefault(_key, []).append(_w)
+                _lines_iter = []
+                for _key in sorted(_lines_map.keys()):
+                    _wlist = sorted(_lines_map[_key], key=lambda x: x.get("x0", 0))
+                    _line_text = " ".join(_w.get("text", "") for _w in _wlist).strip()
+                    _lines_iter.append((_key, _wlist, _line_text, _wlist))
+                # Detect centers on this page (duplicate of the inner logic)
+                _targets = {
+                    "0-30": [r"0\s*[-–]?\s*30(?:\s*day|\s*days)?"],
+                    "31-45": [r"31\s*[-–]?\s*45(?:\s*day|\s*days)?"],
+                    "45-60": [r"45\s*[-–]?\s*60(?:\s*day|\s*days)?"],
+                    "60-90": [r"60\s*[-–]?\s*90(?:\s*day|\s*days)?"],
+                    "91+":   [r"91\s*\+", r"91\s*(?:and|&)\s*(?:over|older)", r"91\s*\+?\s*\w*"]
+                }
+                _centers = {}
+                import re as _re
+                for __, _wlist, _line_text, __wl in _lines_iter:
+                    if not _line_text:
+                        continue
+                    _low = _line_text.lower()
+                    if not any(tkn in _low for tkn in ["0", "31", "45", "60", "90", "91"]):
+                        pass
+                    else:
+                        n = len(_wlist)
+                        for i in range(n):
+                            for j in range(i, min(i+6, n)):
+                                seg_text = " ".join(w.get("text", "") for w in _wlist[i:j+1])
+                                seg_low = seg_text.lower()
+                                for label, pats in _targets.items():
+                                    if label in _centers:
+                                        continue
+                                    for pat in pats:
+                                        if _re.fullmatch(pat, seg_low):
+                                            x0 = _wlist[i].get("x0", 0)
+                                            x1 = _wlist[j].get("x1", 0)
+                                            _centers[label] = (x0 + x1) / 2.0
+                                            break
+                            if len(_centers) >= 5:
+                                pass
+                        if len(_centers) >= 5:
+                            break
+                    # Collect monetary x-centers to enable clustering fallback
+                    try:
+                        # reuse money regex across tokens
+                        _n = len(_wlist)
+                        _i = 0
+                        while _i < _n:
+                            _t = str(_wlist[_i].get("text", ""))
+                            if money_re.fullmatch(_t):
+                                x0 = _wlist[_i].get("x0", 0)
+                                x1 = _wlist[_i].get("x1", 0)
+                                money_x_all.append((x0 + x1) / 2.0)
+                                _i += 1
+                                continue
+                            if _t in ("(", "-") and _i + 1 < _n and money_re.fullmatch(str(_wlist[_i+1].get("text", ""))):
+                                x0 = _wlist[_i].get("x0", 0)
+                                x1 = _wlist[_i+1].get("x1", 0)
+                                money_x_all.append((x0 + x1) / 2.0)
+                                _i += 2
+                                # optional closing paren skip
+                                if _t == "(" and _i < _n and str(_wlist[_i].get("text", "")) == ")":
+                                    _i += 1
+                                continue
+                            _i += 1
+                    except Exception:
+                        pass
+                # Accumulate
+                for k, v in _centers.items():
+                    if k in centers_accum:
+                        centers_accum[k].append(v)
+            # Consolidate as medians for robustness
+            import statistics
+            for k, vals in centers_accum.items():
+                if vals:
+                    try:
+                        global_col_centers[k] = statistics.median(vals)
+                    except Exception:
+                        global_col_centers[k] = sum(vals) / len(vals)
+            # Fallback: if aging centers missing, infer 5 clusters from monetary x positions
+            if not any(lbl in global_col_centers for lbl in ["0-30","31-45","45-60","60-90","91+"]):
+                try:
+                    xs = sorted([float(x) for x in money_x_all])
+                    # de-duplicate close positions (within 8 pts)
+                    xs_dedup = []
+                    for x in xs:
+                        if not xs_dedup or abs(xs_dedup[-1] - x) > 8:
+                            xs_dedup.append(x)
+                    if len(xs_dedup) >= 5:
+                        # take 5 quantiles over the right-half of positions
+                        qstart = int(len(xs_dedup) * 0.3)
+                        xs_rhs = xs_dedup[qstart:]
+                        if len(xs_rhs) >= 5:
+                            qidx = [int(len(xs_rhs)*p) for p in [0.05, 0.275, 0.5, 0.725, 0.95]]
+                            qidx = [min(max(0, i), len(xs_rhs)-1) for i in qidx]
+                            centers = [xs_rhs[i] for i in qidx]
+                            centers = sorted(centers)
+                            labels = ["0-30","31-45","45-60","60-90","91+"]
+                            for lbl, xc in zip(labels, centers):
+                                global_col_centers[lbl] = xc
+                except Exception:
+                    pass
+        except Exception:
+            global_col_centers = {}
+        # Build global bucket bounds if we detected at least two aging centers
+        global_bucket_bounds = None
+        try:
+            bucket_labels_order = ["0-30", "31-45", "45-60", "60-90", "91+"]
+            items = sorted([(lbl, x) for lbl, x in global_col_centers.items() if lbl in bucket_labels_order], key=lambda t: t[1])
+            if len(items) >= 2:
+                xs_sorted = [x for _, x in items]
+                mids = [ (a+b)/2.0 for a,b in zip(xs_sorted, xs_sorted[1:]) ]
+                left_edge = xs_sorted[0] - 45
+                right_edge = xs_sorted[-1] + 45
+                bounds = [left_edge] + mids + [right_edge]
+                labels_by_x = [lbl for lbl, _ in items]
+                global_bucket_bounds = list(zip(labels_by_x, zip(bounds[:-1], bounds[1:])))
+        except Exception:
+            global_bucket_bounds = None
+        # --- End global pre-pass ---
         for pagenum, page in enumerate(pdf.pages, start=1):
-            text = page.extract_text()
-            if not text:
-                continue
-            lines = text.split("\n")
-            for line in lines:
-                line_stripped = line.strip()
+            # Build a words-by-line structure so we can use x-positions for columns
+            try:
+                words = page.extract_words(x_tolerance=2, y_tolerance=2, keep_blank_chars=False)
+            except Exception:
+                words = []
+            if not words:
+                text = page.extract_text()
+                if not text:
+                    continue
+                lines_iter = [(None, None, text_line, []) for text_line in text.split("\n")]  # fallback without coords
+            else:
+                # Group words by line (use rounded top position)
+                lines_map = {}
+                for w in words:
+                    key = int(round(w.get("top", 0)))
+                    lines_map.setdefault(key, []).append(w)
+                lines_iter = []
+                for key in sorted(lines_map.keys()):
+                    wlist = sorted(lines_map[key], key=lambda x: x.get("x0", 0))
+                    line_text = " ".join(w.get("text", "") for w in wlist).strip()
+                    lines_iter.append((key, wlist, line_text, wlist))
+            # Detect column centers from header/footer on this page
+            def detect_column_centers(lines_iter_local):
+                # returns dict label -> x_center
+                targets = {
+                    "0-30": [r"0\s*[-–]?\s*30(?:\s*day|\s*days)?"],
+                    "31-45": [r"31\s*[-–]?\s*45(?:\s*day|\s*days)?"],
+                    "45-60": [r"45\s*[-–]?\s*60(?:\s*day|\s*days)?"],
+                    "60-90": [r"60\s*[-–]?\s*90(?:\s*day|\s*days)?"],
+                    "91+":   [r"91\s*\+", r"91\s*(?:and|&)\s*(?:over|older)", r"91\s*\+?\s*\w*"]
+                }
+                centers = {}
+                import re as _re
+                for _, wlist, line_text, _ in lines_iter_local:
+                    if not line_text:
+                        continue
+                    low = line_text.lower()
+                    # Quickly skip lines that don't look like headers
+                    if not any(tkn in low for tkn in ["0", "31", "45", "60", "90", "91"]):
+                        continue
+                    # Sliding window across words to match targets
+                    n = len(wlist)
+                    for i in range(n):
+                        for j in range(i, min(i+6, n)):
+                            seg_text = " ".join(w.get("text", "") for w in wlist[i:j+1])
+                            seg_low = seg_text.lower()
+                            for label, pats in targets.items():
+                                if label in centers:
+                                    continue
+                                for pat in pats:
+                                    if _re.fullmatch(pat, seg_low):
+                                        x0 = wlist[i].get("x0", 0)
+                                        x1 = wlist[j].get("x1", 0)
+                                        centers[label] = (x0 + x1) / 2.0
+                                        break
+                            # Early exit if we found all
+                            if len(centers) >= 5:  # at least aging buckets
+                                pass
+                    if len(centers) >= 5:
+                        # no need to scan more lines
+                        break
+                return centers
+            # Prefer global centers when available to enforce stable horizontal mapping over the whole PDF
+            local_col_centers = detect_column_centers(lines_iter)
+            use_col_centers = global_col_centers if global_col_centers else local_col_centers
+            # Precompute x-boundaries for buckets if detected (prefer global)
+            bucket_labels_order = ["0-30", "31-45", "45-60", "60-90", "91+"]
+            bucket_bounds = None
+            if global_bucket_bounds:
+                bucket_bounds = global_bucket_bounds
+            else:
+                if any(lbl in local_col_centers for lbl in bucket_labels_order):
+                    items = sorted([(lbl, x) for lbl, x in local_col_centers.items() if lbl in bucket_labels_order], key=lambda t: t[1])
+                    xs_sorted = [x for _, x in items]
+                    mids = []
+                    for a, b in zip(xs_sorted, xs_sorted[1:]):
+                        mids.append((a + b) / 2.0)
+                    left_edge = xs_sorted[0] - 30
+                    right_edge = xs_sorted[-1] + 30
+                    bounds = [left_edge] + mids + [right_edge]
+                    labels_by_x = [lbl for lbl, _ in items]
+                    bucket_bounds = list(zip(labels_by_x, zip(bounds[:-1], bounds[1:])))
+            for line_key, wlist, line, wlist_again in lines_iter:
+                line_stripped = (line or "").strip()
                 if not line_stripped:
                     continue
                 # detect customer header lines (customer ID and optionally name)
                 # Only consider header detection on lines that do NOT contain dates or money amounts
-                has_money = bool(money_re.search(line))
-                has_date_in_line = bool(date_re.search(line))
+                has_money = bool(money_re.search(line_stripped))
+                has_date_in_line = bool(date_re.search(line_stripped))
                 if not has_money and not has_date_in_line:
                     # Ignore dashed/equals separator lines (page/table separators)
                     if re.fullmatch(r"[-=\s]{3,}", line_stripped):
@@ -287,7 +500,7 @@ try:
                             awaiting_name = False
                             continue
                 # skip page headers/footers but allow lines that contain money or doc IDs
-                if re.search(r"(Receivables Management|DETAIL HISTORICAL AGED TRIAL BALANCE|Page:|System:|User ID:|Customer Type:|Totals:|====|---|Customer:|Document:|User Date:|Ranges:|Exclude:)", line):
+                if re.search(r"(Receivables Management|DETAIL HISTORICAL AGED TRIAL BALANCE|Page:|System:|User ID:|Customer Type:|Totals:|====|---|Customer:|Document:|User Date:|Ranges:|Exclude:)", line_stripped):
                     # Still check if it's a customer header
                     continue
                 tokens = line.split()
@@ -324,54 +537,113 @@ try:
                 doc_type = " ".join(tokens[1:date_idx]).strip()
                 # ensure doc_date is set (fallback safety)
                 doc_date = doc_date if doc_date is not None else tokens[date_idx].strip()
-                monies = money_re.findall(line)
-                # Prefer using actual per-column amounts from the PDF line when present.
-                # Keep original substrings (to preserve negatives/parentheses); parse later via parse_money
+                # Identify monetary tokens with x positions (use wlist when available)
+                def collect_amount_spans(word_list):
+                    spans = []  # list of (text, x_center)
+                    n = len(word_list or [])
+                    i = 0
+                    while i < n:
+                        w = word_list[i]
+                        t = str(w.get("text", ""))
+                        # lookahead patterns for negatives or parentheses
+                        def make_span(text, i0, i1):
+                            x0 = word_list[i0].get("x0", 0)
+                            x1 = word_list[i1].get("x1", 0)
+                            return (text, (x0 + x1) / 2.0)
+                        if money_re.fullmatch(t):
+                            spans.append(make_span(t, i, i))
+                            i += 1
+                            continue
+                        if t in ("(", "-") and i + 1 < n and money_re.fullmatch(word_list[i+1].get("text", "")):
+                            text = t + word_list[i+1]["text"]
+                            j = i + 1
+                            if t == "(" and j + 1 < n and str(word_list[j+1].get("text", "")) == ")":
+                                text = text + ")"
+                                j = j + 1
+                            spans.append(make_span(text, i, j))
+                            i = j + 1
+                            continue
+                        if t == "(" and i + 2 < n and money_re.fullmatch(word_list[i+1].get("text", "")) and str(word_list[i+2].get("text", "")) == ")":
+                            text = "(" + word_list[i+1]["text"] + ")"
+                            spans.append(make_span(text, i, i+2))
+                            i += 3
+                            continue
+                        i += 1
+                    return spans
+                amounts_spans = collect_amount_spans(wlist_again or [])
+                monies = [a for a, _ in amounts_spans]
+                # Prefer using actual per-column amounts with x positions when present
                 if len(monies) >= 2:
-                    # Dynamic mapping: keep Amount first; infer the rest. Many GP rows omit Discount/Writeoff and only one aging bucket has a value.
-                    tokens_money = list(monies)
-                    amount = tokens_money[0]
-                    others = tokens_money[1:]
-                    # Helper to parse for zero-checking without altering original strings
-                    def _pm(s):
-                        try:
-                            return float(str(s).replace("(", "-").replace(")", "").replace("$", "").replace(",", ""))
-                        except Exception:
-                            return None
-                    nonzero_others = [(i, v) for i, v in enumerate(others) if _pm(v) not in (None, 0.0)]
-                    # Initialize fields
+                    amount = monies[0]
                     discount = ""
                     writeoff = ""
                     col_0_30 = col_31_45 = col_45_60 = col_60_90 = col_91p = ""
-                    if len(nonzero_others) == 1:
-                        # A single meaningful value after Amount: treat as aging bucket value according to days difference
-                        val = nonzero_others[0][1]
-                        try:
-                            doc_dt = pd.to_datetime(doc_date, errors='coerce')
-                            rep_dt = pd.to_datetime(report_end_date, errors='coerce') if report_end_date is not None else pd.NaT
-                            if not pd.isna(doc_dt) and not pd.isna(rep_dt):
-                                days = int((rep_dt.normalize() - doc_dt.normalize()).days)
-                                if days <= 30:
-                                    col_0_30 = val
-                                elif days <= 45:
-                                    col_31_45 = val
-                                elif days <= 60:
-                                    col_45_60 = val
-                                elif days <= 90:
-                                    col_60_90 = val
-                                else:
-                                    col_91p = val
-                            else:
-                                # Fallback to positional mapping if we can't compute days
-                                while len(tokens_money) < 8:
-                                    tokens_money.append("")
-                                _, discount, writeoff, col_0_30, col_31_45, col_45_60, col_60_90, col_91p = tokens_money[:8]
-                        except Exception:
-                            while len(tokens_money) < 8:
-                                tokens_money.append("")
-                            _, discount, writeoff, col_0_30, col_31_45, col_45_60, col_60_90, col_91p = tokens_money[:8]
+                    # Assign others by nearest header centers if available
+                    if bucket_bounds or any(k in (use_col_centers or {}) for k in ("Discount","Writeoff")):
+                        # Build helper to map x to bucket
+                        def bucket_for_x(xc):
+                            if not bucket_bounds:
+                                return None
+                            for lbl, (l, r) in bucket_bounds:
+                                if l <= xc <= r:
+                                    return lbl
+                            # If not inside any interval, pick closest center
+                            if bucket_bounds:
+                                closest = min(bucket_bounds, key=lambda item: abs(((item[1][0]+item[1][1])/2.0) - xc))[0]
+                                return closest
+                            return None
+                        # Build helper for discount/writeoff
+                        def nearest_label(xc, labels):
+                            avail = [(lbl, use_col_centers[lbl]) for lbl in labels if lbl in use_col_centers]
+                            if not avail:
+                                return None
+                            return min(avail, key=lambda t: abs(t[1]-xc))[0]
+                        for other, xc in amounts_spans[1:]:
+                            # try discount/writeoff first if near their centers (within 45 pts)
+                            cand = nearest_label(xc, ["Discount","Writeoff"])
+                            if cand and abs(use_col_centers.get(cand, float('inf'))-xc) <= 45:
+                                if cand == "Discount" and not discount:
+                                    discount = other
+                                    continue
+                                if cand == "Writeoff" and not writeoff:
+                                    writeoff = other
+                                    continue
+                            b = bucket_for_x(xc)
+                            if b == "0-30" and not col_0_30:
+                                col_0_30 = other
+                            elif b == "31-45" and not col_31_45:
+                                col_31_45 = other
+                            elif b == "45-60" and not col_45_60:
+                                col_45_60 = other
+                            elif b == "60-90" and not col_60_90:
+                                col_60_90 = other
+                            elif b == "91+" and not col_91p:
+                                col_91p = other
+                        # If still empty for all buckets and we have exactly one non-zero, fall back to days logic
+                        nonzeros = [v for v in [col_0_30,col_31_45,col_45_60,col_60_90,col_91p] if v]
+                        if len(nonzeros) == 0 and len(amounts_spans) >= 2:
+                            # try date-based single bucket
+                            try:
+                                doc_dt = pd.to_datetime(doc_date, errors='coerce')
+                                rep_dt = pd.to_datetime(report_end_date, errors='coerce') if report_end_date is not None else pd.NaT
+                                if not pd.isna(doc_dt) and not pd.isna(rep_dt):
+                                    days = int((rep_dt.normalize() - doc_dt.normalize()).days)
+                                    val = monies[1]
+                                    if days <= 30:
+                                        col_0_30 = val
+                                    elif days <= 45:
+                                        col_31_45 = val
+                                    elif days <= 60:
+                                        col_45_60 = val
+                                    elif days <= 90:
+                                        col_60_90 = val
+                                    else:
+                                        col_91p = val
+                            except Exception:
+                                pass
                     else:
-                        # Use positional mapping for lines that have more information (e.g., real Discount/Writeoff shown)
+                        # Fall back to positional order
+                        tokens_money = list(monies)
                         while len(tokens_money) < 8:
                             tokens_money.append("")
                         _, discount, writeoff, col_0_30, col_31_45, col_45_60, col_60_90, col_91p = tokens_money[:8]
@@ -441,7 +713,17 @@ try:
         base_name = os.path.splitext(os.path.basename(pdf_path))[0]
         out_dir = os.path.dirname(pdf_path) or "."
         reviewed_path = os.path.join(out_dir, f"{base_name}_Parsed_Reviewed.xlsx")
-        ingest_reviewed_xlsx(reviewed_path)
+        ok = ingest_reviewed_xlsx(reviewed_path)
+        if not ok:
+            try:
+                import glob
+                for cand in glob.glob(os.path.join(out_dir, "*_Parsed_Reviewed.xlsx")):
+                    try:
+                        ingest_reviewed_xlsx(cand)
+                    except Exception:
+                        continue
+            except Exception:
+                pass
     except Exception:
         pass
 
@@ -452,11 +734,23 @@ try:
             df['Signature'] = df.apply(lambda r: row_signature_from_values(r.get('Document Number'), r.get('Date'), r.get('Customer ID'), r.get('RawLine')), axis=1)
             corr = load_corrections_merged(os.path.dirname(pdf_path))
             entries = corr.get('entries', {}) if isinstance(corr, dict) else {}
-            if entries:
+            by_doc = corr.get('by_doc_key', {}) if isinstance(corr, dict) else {}
+            if entries or by_doc:
                 for i, r in df.iterrows():
+                    # Signature-based fixes (highest precision)
                     sig = r.get('Signature')
                     if sig in entries:
                         for k, v in entries[sig].get('fix', {}).items():
+                            if k in df.columns:
+                                df.at[i, k] = v
+                                applied_count += 1
+                    # Doc-key-based fixes (stable across edits)
+                    try:
+                        dkey = build_doc_key(r.get('Document Number'), r.get('Date'), r.get('Customer ID'))
+                    except Exception:
+                        dkey = None
+                    if dkey and dkey in by_doc:
+                        for k, v in by_doc[dkey].get('fix', {}).items():
                             if k in df.columns:
                                 df.at[i, k] = v
                                 applied_count += 1
