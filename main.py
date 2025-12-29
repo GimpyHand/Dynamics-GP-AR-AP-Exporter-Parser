@@ -4,12 +4,12 @@
 #   --add-data "icon.ico;." --add-data "icon.png;." --add-data "dancing.gif;." main.py
 # Or use the spec: py -m PyInstaller "GP Export Extraction.spec"
 
+import os
+import runpy
+import sys
 import threading
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
-import os
-import sys
-import runpy
+from tkinter import filedialog, messagebox, ttk
 
 APP_TITLE = "GP Export Parser"
 
@@ -77,8 +77,12 @@ class GPExportApp(tk.Tk):
         # Radio buttons
         radios = ttk.Frame(frm)
         radios.pack(pady=(0, pad))
-        ttk.Radiobutton(radios, text="Detailed (AR)", value="AR", variable=self.mode_var).pack(side=tk.LEFT, padx=8)
-        ttk.Radiobutton(radios, text="Summary (AP)", value="AP", variable=self.mode_var).pack(side=tk.LEFT, padx=8)
+        ttk.Radiobutton(
+            radios, text="Detailed (AR)", value="AR", variable=self.mode_var
+        ).pack(side=tk.LEFT, padx=8)
+        ttk.Radiobutton(
+            radios, text="Summary (AP)", value="AP", variable=self.mode_var
+        ).pack(side=tk.LEFT, padx=8)
 
         # Select button
         self.select_btn = ttk.Button(frm, text="Select PDF", command=self.on_select_pdf)
@@ -93,7 +97,9 @@ class GPExportApp(tk.Tk):
         # Ask for a PDF file
         filetypes = [("PDF files", "*.pdf"), ("All files", "*.*")]
         initial_dir = os.path.expanduser("~")
-        path = filedialog.askopenfilename(title="Select PDF", filetypes=filetypes, initialdir=initial_dir)
+        path = filedialog.askopenfilename(
+            title="Select PDF", filetypes=filetypes, initialdir=initial_dir
+        )
         if not path:
             return
         self.selected_pdf = path
@@ -121,7 +127,7 @@ class GPExportApp(tk.Tk):
         self.update_idletasks()
 
         # Disable main button while running
-        self.select_btn.state(["disabled"]) 
+        self.select_btn.state(["disabled"])
 
         result_holder = {"result": None, "error": None}
 
@@ -143,7 +149,9 @@ class GPExportApp(tk.Tk):
                 result_holder["error"] = str(e)
             finally:
                 # Back to main thread to update UI
-                self.after(0, lambda: self._on_processing_done(running_dialog, result_holder))
+                self.after(
+                    0, lambda: self._on_processing_done(running_dialog, result_holder)
+                )
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -167,7 +175,9 @@ class GPExportApp(tk.Tk):
         frm.pack(fill=tk.BOTH, expand=True)
 
         # Message label
-        msg = ttk.Label(frm, text=f"Rows exported: {rows_text}", font=("Segoe UI", 10, "bold"))
+        msg = ttk.Label(
+            frm, text=f"Rows exported: {rows_text}", font=("Segoe UI", 10, "bold")
+        )
         msg.pack(pady=(0, 8))
 
         # Load GIF frames - prefer Pillow for accurate colors; fallback to Tk PhotoImage
@@ -176,7 +186,8 @@ class GPExportApp(tk.Tk):
         self._gif_durations = []
         try:
             try:
-                from PIL import Image, ImageTk, ImageSequence  # type: ignore
+                from PIL import Image, ImageSequence, ImageTk  # type: ignore
+
                 pil_im = Image.open(gif_path)
                 frames = []
                 durations = []
@@ -268,7 +279,7 @@ class GPExportApp(tk.Tk):
             pass
 
         # Re-enable button
-        self.select_btn.state(["!disabled"]) 
+        self.select_btn.state(["!disabled"])
 
         res = result_holder.get("result")
         err = result_holder.get("error")
@@ -295,11 +306,13 @@ def main():
     # Use Tk themed widgets
     try:
         from ctypes import windll
+
         windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
         pass
     app = GPExportApp()
     app.mainloop()
+
 
 if __name__ == "__main__":
     main()

@@ -1,7 +1,8 @@
 import os
 import re
-import pdfplumber
+
 import pandas as pd
+import pdfplumber
 
 # This script parses an "Aged AP" summary report (by Vendor) PDF and exports an Excel next to the PDF
 # Expected exported columns:
@@ -16,6 +17,7 @@ import pandas as pd
 pdf_path = None
 # Prefer command-line arg if provided (enables GUI wrapper to pass a selected PDF)
 import sys
+
 if len(sys.argv) > 1:
     pdf_path = sys.argv[1]
 try:
@@ -23,9 +25,13 @@ try:
     if not pdf_path:
         import tkinter as tk
         from tkinter import filedialog
+
         root = tk.Tk()
         root.withdraw()
-        pdf_path = filedialog.askopenfilename(title="Select Aged AP PDF", filetypes=[["PDF files", "*.pdf"], ["All files", "*.*"]])
+        pdf_path = filedialog.askopenfilename(
+            title="Select Aged AP PDF",
+            filetypes=[["PDF files", "*.pdf"], ["All files", "*.*"]],
+        )
         try:
             root.update()
         except Exception:
@@ -50,14 +56,30 @@ rows = []
 split_re = re.compile(r"\s{2,}")
 # Keywords to identify header and ignore footer/subtotal lines
 header_keywords = [
-    "vendor id", "vendor", "name", "payment", "method", "current", "31-60", "61-90", "91", "due", "total", "vouchers"
+    "vendor id",
+    "vendor",
+    "name",
+    "payment",
+    "method",
+    "current",
+    "31-60",
+    "61-90",
+    "91",
+    "due",
+    "total",
+    "vouchers",
 ]
-footer_markers = re.compile(r"^(?:report|batch|company)\s+total|^grand\s+total|^page\s+\d+|^totals?:|^====|^----|^subtotals?",
-                            flags=re.IGNORECASE)
-non_data_line_markers = re.compile(r"(Aged\s*AP|Accounts\s*Payable|Page:|User ID:|User Date:|Ranges:|Exclude:|Currency:|Functional:|====|----)",
-                                   flags=re.IGNORECASE)
+footer_markers = re.compile(
+    r"^(?:report|batch|company)\s+total|^grand\s+total|^page\s+\d+|^totals?:|^====|^----|^subtotals?",
+    flags=re.IGNORECASE,
+)
+non_data_line_markers = re.compile(
+    r"(Aged\s*AP|Accounts\s*Payable|Page:|User ID:|User Date:|Ranges:|Exclude:|Currency:|Functional:|====|----)",
+    flags=re.IGNORECASE,
+)
 
 # Utility parsers
+
 
 def is_amount_token(tok: str) -> bool:
     t = (tok or "").strip()
@@ -67,6 +89,7 @@ def is_amount_token(tok: str) -> bool:
         return True
     # Allow parentheses negatives and optional $
     return bool(re.fullmatch(r"\(?-?\$?[0-9,]+(?:\.[0-9]{2})?\)?", t))
+
 
 def parse_money(x):
     if x is None:
@@ -80,6 +103,7 @@ def parse_money(x):
     except Exception:
         return pd.NA
 
+
 def parse_int(x):
     if x is None:
         return pd.NA
@@ -91,7 +115,9 @@ def parse_int(x):
     except Exception:
         return pd.NA
 
+
 # Attempts to map a split row to our target columns. Returns dict or None.
+
 
 def map_row(parts):
     # We expect something like 9 fields:
@@ -104,7 +130,7 @@ def map_row(parts):
     # Preceded by a Total/Due column, and before that a count column, payment method, and name/id.
     # We'll start from the end to identify numeric tails.
     nums = []
-    for i in range(len(parts)-1, -1, -1):
+    for i in range(len(parts) - 1, -1, -1):
         if is_amount_token(parts[i]):
             nums.append(i)
         else:
@@ -162,15 +188,30 @@ def map_row(parts):
     row = {
         "Vendor ID": vendor_id,
         "Name": name,
-        "Payment Method": parts[pay_method_idx].strip() if pay_method_idx is not None and 0 <= pay_method_idx < len(parts) else "",
-        "# of vouchers": parts[vouchers_idx].strip() if vouchers_idx is not None and 0 <= vouchers_idx < len(parts) else "",
-        "Total": parts[total_idx].strip() if total_idx is not None and 0 <= total_idx < len(parts) else "",
-        "Current Period": parts[current_idx].strip() if 0 <= current_idx < len(parts) else "",
-        "31-60 Days": parts[aging_31_60_idx].strip() if 0 <= aging_31_60_idx < len(parts) else "",
-        "61-90 Days": parts[aging_61_90_idx].strip() if 0 <= aging_61_90_idx < len(parts) else "",
-        "91 and Over": parts[aging_91_idx].strip() if 0 <= aging_91_idx < len(parts) else "",
+        "Payment Method": parts[pay_method_idx].strip()
+        if pay_method_idx is not None and 0 <= pay_method_idx < len(parts)
+        else "",
+        "# of vouchers": parts[vouchers_idx].strip()
+        if vouchers_idx is not None and 0 <= vouchers_idx < len(parts)
+        else "",
+        "Total": parts[total_idx].strip()
+        if total_idx is not None and 0 <= total_idx < len(parts)
+        else "",
+        "Current Period": parts[current_idx].strip()
+        if 0 <= current_idx < len(parts)
+        else "",
+        "31-60 Days": parts[aging_31_60_idx].strip()
+        if 0 <= aging_31_60_idx < len(parts)
+        else "",
+        "61-90 Days": parts[aging_61_90_idx].strip()
+        if 0 <= aging_61_90_idx < len(parts)
+        else "",
+        "91 and Over": parts[aging_91_idx].strip()
+        if 0 <= aging_91_idx < len(parts)
+        else "",
     }
     return row
+
 
 result = None
 
@@ -181,8 +222,14 @@ try:
 
     with pdfplumber.open(pdf_path) as pdf:
         # Pattern-based parsing based on observed AP summary layout
-        vendor_line_re = re.compile(r"Vendor\s*ID\s*:\s*(?P<vid>\S+)\s+Name\s*:\s*(?P<name>.+?)\s+Class\s*ID\s*:\s*\S+\s+Payment\s*Method\s*:\s*(?P<pm>.*)$", re.IGNORECASE)
-        vouchers_line_re = re.compile(r"Voucher\(s\)\s*:\s*(?P<count>\d+)\s+Aged\s+Totals\s*:\s*(?P<due>\(?-?\$?[\d,]+(?:\.[0-9]{2})?\)?)\s+(?P<current>\(?-?\$?[\d,]+(?:\.[0-9]{2})?\)?)\s+(?P<d31_60>\(?-?\$?[\d,]+(?:\.[0-9]{2})?\)?)\s+(?P<d61_90>\(?-?\$?[\d,]+(?:\.[0-9]{2})?\)?)\s+(?P<d91p>\(?-?\$?[\d,]+(?:\.[0-9]{2})?\)?)$", re.IGNORECASE)
+        vendor_line_re = re.compile(
+            r"Vendor\s*ID\s*:\s*(?P<vid>\S+)\s+Name\s*:\s*(?P<name>.+?)\s+Class\s*ID\s*:\s*\S+\s+Payment\s*Method\s*:\s*(?P<pm>.*)$",
+            re.IGNORECASE,
+        )
+        vouchers_line_re = re.compile(
+            r"Voucher\(s\)\s*:\s*(?P<count>\d+)\s+Aged\s+Totals\s*:\s*(?P<due>\(?-?\$?[\d,]+(?:\.[0-9]{2})?\)?)\s+(?P<current>\(?-?\$?[\d,]+(?:\.[0-9]{2})?\)?)\s+(?P<d31_60>\(?-?\$?[\d,]+(?:\.[0-9]{2})?\)?)\s+(?P<d61_90>\(?-?\$?[\d,]+(?:\.[0-9]{2})?\)?)\s+(?P<d91p>\(?-?\$?[\d,]+(?:\.[0-9]{2})?\)?)$",
+            re.IGNORECASE,
+        )
         current_vendor = {"vid": None, "name": None, "pm": None}
         for pagenum, page in enumerate(pdf.pages, start=1):
             text = page.extract_text() or ""
@@ -229,14 +276,25 @@ try:
                 if len(parts) < 2:
                     continue
                 low = line.lower()
-                if low.startswith("subtotal") or low.startswith("total ") or low.endswith(" total"):
+                if (
+                    low.startswith("subtotal")
+                    or low.startswith("total ")
+                    or low.endswith(" total")
+                ):
                     continue
                 mapped = map_row(parts)
                 if mapped is None:
                     continue
-                has_any_amount = any(is_amount_token(str(mapped.get(c, ""))) for c in [
-                    "Total", "Current Period", "31-60 Days", "61-90 Days", "91 and Over"
-                ])
+                has_any_amount = any(
+                    is_amount_token(str(mapped.get(c, "")))
+                    for c in [
+                        "Total",
+                        "Current Period",
+                        "31-60 Days",
+                        "61-90 Days",
+                        "91 and Over",
+                    ]
+                )
                 if (mapped.get("Vendor ID") or "") == "" or not has_any_amount:
                     continue
                 rows.append(mapped)
@@ -247,14 +305,33 @@ try:
     if not df.empty:
         if "# of vouchers" in df.columns:
             df["# of vouchers"] = df["# of vouchers"].apply(parse_int)
-        for col in ["Total", "Current Period", "31-60 Days", "61-90 Days", "91 and Over"]:
+        for col in [
+            "Total",
+            "Current Period",
+            "31-60 Days",
+            "61-90 Days",
+            "91 and Over",
+        ]:
             if col in df.columns:
                 df[col] = df[col].apply(parse_money)
 
     # Add totals row at bottom for money columns
     try:
-        money_cols_keep = [c for c in ["Total", "Current Period", "31-60 Days", "61-90 Days", "91 and Over"] if c in df.columns]
-        totals_row = {col: (df[col].sum(skipna=True) if col in money_cols_keep else "") for col in df.columns}
+        money_cols_keep = [
+            c
+            for c in [
+                "Total",
+                "Current Period",
+                "31-60 Days",
+                "61-90 Days",
+                "91 and Over",
+            ]
+            if c in df.columns
+        ]
+        totals_row = {
+            col: (df[col].sum(skipna=True) if col in money_cols_keep else "")
+            for col in df.columns
+        }
         if "Vendor ID" in totals_row:
             totals_row["Vendor ID"] = "Totals"
         elif "Name" in totals_row:
@@ -281,7 +358,9 @@ try:
                 workbook = writer.book
                 worksheet = writer.sheets[sheet_name]
                 # Currency format with negatives in red
-                cur_fmt = workbook.add_format({"num_format": "$#,##0.00;[Red]-$#,##0.00"})
+                cur_fmt = workbook.add_format(
+                    {"num_format": "$#,##0.00;[Red]-$#,##0.00"}
+                )
                 # Center alignment for count-type column
                 center_fmt = workbook.add_format({"align": "center"})
                 # Distinct totals row format: bold with top border
@@ -297,25 +376,48 @@ try:
                             try:
                                 if pd.isna(v):
                                     return 0
-                                return len(f"${abs(float(v)):,.2f}") + (1 if float(v) < 0 else 0)
+                                return len(f"${abs(float(v)):,.2f}") + (
+                                    1 if float(v) < 0 else 0
+                                )
                             except Exception:
                                 s = str(v)
                                 return len(s)
-                        max_len = max(len(str(col)), max((disp_len(v) for v in series), default=0)) + 2
+
+                        max_len = (
+                            max(
+                                len(str(col)),
+                                max((disp_len(v) for v in series), default=0),
+                            )
+                            + 2
+                        )
                         worksheet.set_column(idx, idx, max_len, cur_fmt)
                     elif col == "# of vouchers":
                         # Center-align the vouchers count column
                         def text_len(v):
                             s = "" if pd.isna(v) else str(v)
                             return len(s)
-                        max_len = max(len(str(col)), max((text_len(v) for v in series), default=0)) + 2
+
+                        max_len = (
+                            max(
+                                len(str(col)),
+                                max((text_len(v) for v in series), default=0),
+                            )
+                            + 2
+                        )
                         worksheet.set_column(idx, idx, max_len, center_fmt)
                     else:
                         # Non-money column width based on header and values
                         def text_len(v):
                             s = "" if pd.isna(v) else str(v)
                             return len(s)
-                        max_len = max(len(str(col)), max((text_len(v) for v in series), default=0)) + 2
+
+                        max_len = (
+                            max(
+                                len(str(col)),
+                                max((text_len(v) for v in series), default=0),
+                            )
+                            + 2
+                        )
                         worksheet.set_column(idx, idx, max_len)
                 # Apply bold format with top border to totals row
                 worksheet.set_row(totals_row_idx, None, bold_top_fmt)
@@ -326,8 +428,9 @@ try:
             with pd.ExcelWriter(path_, engine="openpyxl") as writer:
                 df_.to_excel(writer, index=False, sheet_name=sheet_name)
                 ws = writer.sheets[sheet_name]
+                from openpyxl.styles import Alignment, Border, Font, Side
                 from openpyxl.utils import get_column_letter
-                from openpyxl.styles import Alignment, Border, Side, Font
+
                 # Determine totals row number in Excel (1-based), including header
                 totals_row_num = len(df_) + 1
                 # Apply number formats and compute column widths
@@ -338,21 +441,39 @@ try:
                         for i in range(2, len(df_) + 2):
                             cell = ws.cell(row=i, column=j)
                             cell.number_format = num_fmt
+
                         # width estimation similar to above
                         def disp_len(v):
                             try:
                                 if pd.isna(v):
                                     return 0
-                                return len(f"${abs(float(v)):,.2f}") + (1 if float(v) < 0 else 0)
+                                return len(f"${abs(float(v)):,.2f}") + (
+                                    1 if float(v) < 0 else 0
+                                )
                             except Exception:
                                 s = str(v)
                                 return len(s)
-                        max_len = max(len(str(col)), max((disp_len(v) for v in df_[col]), default=0)) + 2
+
+                        max_len = (
+                            max(
+                                len(str(col)),
+                                max((disp_len(v) for v in df_[col]), default=0),
+                            )
+                            + 2
+                        )
                     else:
+
                         def text_len(v):
                             s = "" if pd.isna(v) else str(v)
                             return len(s)
-                        max_len = max(len(str(col)), max((text_len(v) for v in df_[col]), default=0)) + 2
+
+                        max_len = (
+                            max(
+                                len(str(col)),
+                                max((text_len(v) for v in df_[col]), default=0),
+                            )
+                            + 2
+                        )
                         # If this is the vouchers column, center-align its cells (including header)
                         if col == "# of vouchers":
                             try:
@@ -372,9 +493,17 @@ try:
                         cell.number_format = ws.cell(row=2, column=j).number_format
                     # Apply top border
                     b = cell.border or Border()
-                    cell.border = Border(top=top_side, left=b.left, right=b.right, bottom=b.bottom)
-    
-    money_columns = ["Total", "Current Period", "31-60 Days", "61-90 Days", "91 and Over"]
+                    cell.border = Border(
+                        top=top_side, left=b.left, right=b.right, bottom=b.bottom
+                    )
+
+    money_columns = [
+        "Total",
+        "Current Period",
+        "31-60 Days",
+        "61-90 Days",
+        "91 and Over",
+    ]
     write_formatted_excel(df, out_path, money_columns)
     # Optional CSV: uncomment if needed
     # csv_path = os.path.join(out_dir, f"{base_name}_parsed.csv")

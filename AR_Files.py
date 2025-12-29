@@ -1,13 +1,15 @@
-import pdfplumber, re, pandas as pd
-from collections import defaultdict
-import os
-import json
 import hashlib
+import json
+import os
+import re
+import sys
+
+import pandas as pd
+import pdfplumber
 
 # Let the user choose a PDF file; fallback to console input if GUI not available
 pdf_path = None
 # Prefer command-line arg if provided (enables GUI wrapper to pass a selected PDF)
-import sys
 if len(sys.argv) > 1:
     pdf_path = sys.argv[1]
 try:
@@ -15,9 +17,12 @@ try:
     if not pdf_path:
         import tkinter as tk
         from tkinter import filedialog
+
         root = tk.Tk()
         root.withdraw()
-        pdf_path = filedialog.askopenfilename(title="Select AR PDF", filetypes=[["PDF files", "*.pdf"]])
+        pdf_path = filedialog.askopenfilename(
+            title="Select PDF", filetypes=[["PDF files", "*.pdf"]]
+        )
         try:
             root.update()
         except Exception:
@@ -42,12 +47,14 @@ rows = []
 # --- Corrections memory (training) helpers ---
 CORR_FILENAME = "ar_corrections.json"
 
+
 def _corrections_path():
     try:
         base_dir = os.path.abspath(os.path.dirname(__file__))
     except Exception:
         base_dir = os.getcwd()
     return os.path.join(base_dir, CORR_FILENAME)
+
 
 def load_corrections():
     path = _corrections_path()
@@ -61,6 +68,7 @@ def load_corrections():
             pass
     return {"schema_version": 1, "entries": {}}
 
+
 def load_corrections_merged(pdf_dir=None):
     # Merge corrections from app folder and, if provided, the PDF folder
     merged = {"schema_version": 1, "entries": {}, "by_doc_key": {}}
@@ -71,7 +79,9 @@ def load_corrections_merged(pdf_dir=None):
         pass
     if pdf_dir:
         try:
-            paths.insert(0, os.path.join(pdf_dir, CORR_FILENAME))  # prefer sibling to PDF
+            paths.insert(
+                0, os.path.join(pdf_dir, CORR_FILENAME)
+            )  # prefer sibling to PDF
         except Exception:
             pass
     for p in paths:
@@ -88,6 +98,7 @@ def load_corrections_merged(pdf_dir=None):
             continue
     return merged
 
+
 def save_corrections_prefer_pdf(data, pdf_dir=None):
     # Prefer saving next to the PDF; fall back to app folder
     paths = []
@@ -103,6 +114,7 @@ def save_corrections_prefer_pdf(data, pdf_dir=None):
             continue
     return False
 
+
 def save_corrections(data):
     path = _corrections_path()
     try:
@@ -111,33 +123,42 @@ def save_corrections(data):
     except Exception:
         pass
 
+
 def row_signature_from_values(doc_no, date_str, cust_id, rawline):
     # Use multiple fields for stability; include a hash of RawLine to disambiguate duplicates
-    raw_hash = hashlib.sha1((rawline or "").encode("utf-8", errors="ignore")).hexdigest()[:10]
+    raw_hash = hashlib.sha1(
+        (rawline or "").encode("utf-8", errors="ignore")
+    ).hexdigest()[:10]
     key = f"{doc_no or ''}|{date_str or ''}|{cust_id or ''}|{raw_hash}"
     return hashlib.sha1(key.encode("utf-8", errors="ignore")).hexdigest()
 
+
 def _norm_date(d):
     try:
-        dt = pd.to_datetime(d, errors='coerce')
+        dt = pd.to_datetime(d, errors="coerce")
         if pd.isna(dt):
-            return str(d or '').strip()
+            return str(d or "").strip()
         return str(dt.date())  # YYYY-MM-DD
     except Exception:
-        return str(d or '').strip()
+        return str(d or "").strip()
+
 
 def _norm_amount(a):
     try:
         if a is None or a == "" or (isinstance(a, float) and pd.isna(a)):
             return ""
-        val = float(str(a).replace("(", "-").replace(")", "").replace("$", "").replace(",", ""))
+        val = float(
+            str(a).replace("(", "-").replace(")", "").replace("$", "").replace(",", "")
+        )
         return f"{val:.2f}"
     except Exception:
         return str(a)
 
+
 def build_doc_key(doc_no, date_str, cust_id, amount=None):
     # Amount is intentionally ignored to keep keys stable even when Amount is not exported
     return f"{str(doc_no or '').strip()}|{_norm_date(date_str)}|{str(cust_id or '').strip()}"
+
 
 # Ingest a reviewed Excel (same layout as we export) to update corrections memory
 def ingest_reviewed_xlsx(review_xlsx_path):
@@ -167,9 +188,15 @@ def ingest_reviewed_xlsx(review_xlsx_path):
                 if pd.isna(val) or val == "":
                     continue
                 # Normalize money-like columns to float
-                if base in ("0-30","31-45","45-60","60-90","91+"):
+                if base in ("0-30", "31-45", "45-60", "60-90", "91+"):
                     try:
-                        val = float(str(val).replace("(", "-").replace(")", "").replace("$", "").replace(",", ""))
+                        val = float(
+                            str(val)
+                            .replace("(", "-")
+                            .replace(")", "")
+                            .replace("$", "")
+                            .replace(",", "")
+                        )
                     except Exception:
                         pass
                 fixes[base] = val
@@ -177,12 +204,12 @@ def ingest_reviewed_xlsx(review_xlsx_path):
                 corr.setdefault("entries", {})[sig] = {"fix": fixes}
                 # Also store by a more stable document key as a fallback
                 try:
-                    doc_no = r.get('Document Number')
-                    date_str = r.get('Date')
-                    cust_id = r.get('Customer ID')
+                    doc_no = r.get("Document Number")
+                    date_str = r.get("Date")
+                    cust_id = r.get("Customer ID")
                     dkey = build_doc_key(doc_no, date_str, cust_id)
                     if dkey:
-                        corr.setdefault('by_doc_key', {})[dkey] = {"fix": fixes}
+                        corr.setdefault("by_doc_key", {})[dkey] = {"fix": fixes}
                 except Exception:
                     pass
                 updated = True
@@ -192,16 +219,23 @@ def ingest_reviewed_xlsx(review_xlsx_path):
     except Exception:
         return False
 
+
 date_re = re.compile(r"(?:\d{4}[-\/]\d{2}[-\/]\d{2}|\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4})")
 money_re = re.compile(r"\(?-?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?")
 docid_re = re.compile(r"^[A-Z0-9\-_]{2,}")
 # Customer header patterns:
 # 1) Both ID and Name on the same line (with optional label variants)
-cust_header_both_re = re.compile(r"^(?:Customer\s*(?:Number|No\.?|ID)?\s*:\s*)?([A-Z0-9][A-Z0-9\-_]{1,})\s{2,}(.+)$")
+cust_header_both_re = re.compile(
+    r"^(?:Customer\s*(?:Number|No\.?|ID)?\s*:\s*)?([A-Z0-9][A-Z0-9\-_]{1,})\s{2,}(.+)$"
+)
 # Be a bit more permissive for spacing between ID and name
-cust_header_both_loose_re = re.compile(r"^(?:Customer\s*(?:Number|No\.?|ID)?\s*:\s*)?([A-Z0-9][A-Z0-9\-_]{1,})\s+(.+)$")
+cust_header_both_loose_re = re.compile(
+    r"^(?:Customer\s*(?:Number|No\.?|ID)?\s*:\s*)?([A-Z0-9][A-Z0-9\-_]{1,})\s+(.+)$"
+)
 # 2) ID only on this line; name likely on the next line
-cust_header_id_only_re = re.compile(r"^(?:Customer\s*(?:Number|No\.?|ID)?\s*:\s*)?([A-Z0-9][A-Z0-9\-_]{1,})\s*$")
+cust_header_id_only_re = re.compile(
+    r"^(?:Customer\s*(?:Number|No\.?|ID)?\s*:\s*)?([A-Z0-9][A-Z0-9\-_]{1,})\s*$"
+)
 
 try:
     # Validate the selected/entered PDF path before processing
@@ -216,15 +250,25 @@ try:
         try:
             # 1) From filename like "April 30, 2025 Aged AR Listing.pdf"
             fname = os.path.basename(pdf_path)
-            m_fname = re.search(r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}", fname, flags=re.IGNORECASE)
+            m_fname = re.search(
+                r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}",
+                fname,
+                flags=re.IGNORECASE,
+            )
             if m_fname:
-                report_end_date = pd.to_datetime(m_fname.group(0), errors='coerce')
+                report_end_date = pd.to_datetime(m_fname.group(0), errors="coerce")
             # 2) From first page text: "User Date: 04/30/2025" or similar
             if report_end_date is None and len(pdf.pages) > 0:
                 first_text = pdf.pages[0].extract_text() or ""
-                m_userdate = re.search(r"User\s*Date\s*:\s*(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})", first_text, flags=re.IGNORECASE)
+                m_userdate = re.search(
+                    r"User\s*Date\s*:\s*(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})",
+                    first_text,
+                    flags=re.IGNORECASE,
+                )
                 if m_userdate:
-                    report_end_date = pd.to_datetime(m_userdate.group(1), errors='coerce')
+                    report_end_date = pd.to_datetime(
+                        m_userdate.group(1), errors="coerce"
+                    )
         except Exception:
             report_end_date = None
         # Fallback to today's date if still unknown
@@ -236,11 +280,19 @@ try:
         # --- Global pre-pass: detect stable column centers across the whole PDF ---
         global_col_centers = {}
         try:
-            centers_accum = {"0-30": [], "31-45": [], "45-60": [], "60-90": [], "91+": []}
+            centers_accum = {
+                "0-30": [],
+                "31-45": [],
+                "45-60": [],
+                "60-90": [],
+                "91+": [],
+            }
             money_x_all = []
             for _pnum, _page in enumerate(pdf.pages, start=1):
                 try:
-                    _words = _page.extract_words(x_tolerance=2, y_tolerance=2, keep_blank_chars=False)
+                    _words = _page.extract_words(
+                        x_tolerance=2, y_tolerance=2, keep_blank_chars=False
+                    )
                 except Exception:
                     _words = []
                 if not _words:
@@ -261,21 +313,30 @@ try:
                     "31-45": [r"31\s*[-–]?\s*45(?:\s*day|\s*days)?"],
                     "45-60": [r"45\s*[-–]?\s*60(?:\s*day|\s*days)?"],
                     "60-90": [r"60\s*[-–]?\s*90(?:\s*day|\s*days)?"],
-                    "91+":   [r"91\s*\+", r"91\s*(?:and|&)\s*(?:over|older)", r"91\s*\+?\s*\w*"]
+                    "91+": [
+                        r"91\s*\+",
+                        r"91\s*(?:and|&)\s*(?:over|older)",
+                        r"91\s*\+?\s*\w*",
+                    ],
                 }
                 _centers = {}
                 import re as _re
+
                 for __, _wlist, _line_text, __wl in _lines_iter:
                     if not _line_text:
                         continue
                     _low = _line_text.lower()
-                    if not any(tkn in _low for tkn in ["0", "31", "45", "60", "90", "91"]):
+                    if not any(
+                        tkn in _low for tkn in ["0", "31", "45", "60", "90", "91"]
+                    ):
                         pass
                     else:
                         n = len(_wlist)
                         for i in range(n):
-                            for j in range(i, min(i+6, n)):
-                                seg_text = " ".join(w.get("text", "") for w in _wlist[i:j+1])
+                            for j in range(i, min(i + 6, n)):
+                                seg_text = " ".join(
+                                    w.get("text", "") for w in _wlist[i : j + 1]
+                                )
                                 seg_low = seg_text.lower()
                                 for label, pats in _targets.items():
                                     if label in _centers:
@@ -303,13 +364,23 @@ try:
                                 money_x_all.append((x0 + x1) / 2.0)
                                 _i += 1
                                 continue
-                            if _t in ("(", "-") and _i + 1 < _n and money_re.fullmatch(str(_wlist[_i+1].get("text", ""))):
+                            if (
+                                _t in ("(", "-")
+                                and _i + 1 < _n
+                                and money_re.fullmatch(
+                                    str(_wlist[_i + 1].get("text", ""))
+                                )
+                            ):
                                 x0 = _wlist[_i].get("x0", 0)
-                                x1 = _wlist[_i+1].get("x1", 0)
+                                x1 = _wlist[_i + 1].get("x1", 0)
                                 money_x_all.append((x0 + x1) / 2.0)
                                 _i += 2
                                 # optional closing paren skip
-                                if _t == "(" and _i < _n and str(_wlist[_i].get("text", "")) == ")":
+                                if (
+                                    _t == "("
+                                    and _i < _n
+                                    and str(_wlist[_i].get("text", "")) == ")"
+                                ):
                                     _i += 1
                                 continue
                             _i += 1
@@ -321,6 +392,7 @@ try:
                         centers_accum[k].append(v)
             # Consolidate as medians for robustness
             import statistics
+
             for k, vals in centers_accum.items():
                 if vals:
                     try:
@@ -328,7 +400,10 @@ try:
                     except Exception:
                         global_col_centers[k] = sum(vals) / len(vals)
             # Fallback: if aging centers missing, infer 5 clusters from monetary x positions
-            if not any(lbl in global_col_centers for lbl in ["0-30","31-45","45-60","60-90","91+"]):
+            if not any(
+                lbl in global_col_centers
+                for lbl in ["0-30", "31-45", "45-60", "60-90", "91+"]
+            ):
                 try:
                     xs = sorted([float(x) for x in money_x_all])
                     # de-duplicate close positions (within 8 pts)
@@ -341,11 +416,14 @@ try:
                         qstart = int(len(xs_dedup) * 0.3)
                         xs_rhs = xs_dedup[qstart:]
                         if len(xs_rhs) >= 5:
-                            qidx = [int(len(xs_rhs)*p) for p in [0.05, 0.275, 0.5, 0.725, 0.95]]
-                            qidx = [min(max(0, i), len(xs_rhs)-1) for i in qidx]
+                            qidx = [
+                                int(len(xs_rhs) * p)
+                                for p in [0.05, 0.275, 0.5, 0.725, 0.95]
+                            ]
+                            qidx = [min(max(0, i), len(xs_rhs) - 1) for i in qidx]
                             centers = [xs_rhs[i] for i in qidx]
                             centers = sorted(centers)
-                            labels = ["0-30","31-45","45-60","60-90","91+"]
+                            labels = ["0-30", "31-45", "45-60", "60-90", "91+"]
                             for lbl, xc in zip(labels, centers):
                                 global_col_centers[lbl] = xc
                 except Exception:
@@ -356,29 +434,42 @@ try:
         global_bucket_bounds = None
         try:
             bucket_labels_order = ["0-30", "31-45", "45-60", "60-90", "91+"]
-            items = sorted([(lbl, x) for lbl, x in global_col_centers.items() if lbl in bucket_labels_order], key=lambda t: t[1])
+            items = sorted(
+                [
+                    (lbl, x)
+                    for lbl, x in global_col_centers.items()
+                    if lbl in bucket_labels_order
+                ],
+                key=lambda t: t[1],
+            )
             if len(items) >= 2:
                 xs_sorted = [x for _, x in items]
-                mids = [ (a+b)/2.0 for a,b in zip(xs_sorted, xs_sorted[1:]) ]
+                mids = [(a + b) / 2.0 for a, b in zip(xs_sorted, xs_sorted[1:])]
                 left_edge = xs_sorted[0] - 45
                 right_edge = xs_sorted[-1] + 45
                 bounds = [left_edge] + mids + [right_edge]
                 labels_by_x = [lbl for lbl, _ in items]
-                global_bucket_bounds = list(zip(labels_by_x, zip(bounds[:-1], bounds[1:])))
+                global_bucket_bounds = list(
+                    zip(labels_by_x, zip(bounds[:-1], bounds[1:]))
+                )
         except Exception:
             global_bucket_bounds = None
         # --- End global pre-pass ---
         for pagenum, page in enumerate(pdf.pages, start=1):
             # Build a words-by-line structure so we can use x-positions for columns
             try:
-                words = page.extract_words(x_tolerance=2, y_tolerance=2, keep_blank_chars=False)
+                words = page.extract_words(
+                    x_tolerance=2, y_tolerance=2, keep_blank_chars=False
+                )
             except Exception:
                 words = []
             if not words:
                 text = page.extract_text()
                 if not text:
                     continue
-                lines_iter = [(None, None, text_line, []) for text_line in text.split("\n")]  # fallback without coords
+                lines_iter = [
+                    (None, None, text_line, []) for text_line in text.split("\n")
+                ]  # fallback without coords
             else:
                 # Group words by line (use rounded top position)
                 lines_map = {}
@@ -390,6 +481,7 @@ try:
                     wlist = sorted(lines_map[key], key=lambda x: x.get("x0", 0))
                     line_text = " ".join(w.get("text", "") for w in wlist).strip()
                     lines_iter.append((key, wlist, line_text, wlist))
+
             # Detect column centers from header/footer on this page
             def detect_column_centers(lines_iter_local):
                 # returns dict label -> x_center
@@ -398,22 +490,31 @@ try:
                     "31-45": [r"31\s*[-–]?\s*45(?:\s*day|\s*days)?"],
                     "45-60": [r"45\s*[-–]?\s*60(?:\s*day|\s*days)?"],
                     "60-90": [r"60\s*[-–]?\s*90(?:\s*day|\s*days)?"],
-                    "91+":   [r"91\s*\+", r"91\s*(?:and|&)\s*(?:over|older)", r"91\s*\+?\s*\w*"]
+                    "91+": [
+                        r"91\s*\+",
+                        r"91\s*(?:and|&)\s*(?:over|older)",
+                        r"91\s*\+?\s*\w*",
+                    ],
                 }
                 centers = {}
                 import re as _re
+
                 for _, wlist, line_text, _ in lines_iter_local:
                     if not line_text:
                         continue
                     low = line_text.lower()
                     # Quickly skip lines that don't look like headers
-                    if not any(tkn in low for tkn in ["0", "31", "45", "60", "90", "91"]):
+                    if not any(
+                        tkn in low for tkn in ["0", "31", "45", "60", "90", "91"]
+                    ):
                         continue
                     # Sliding window across words to match targets
                     n = len(wlist)
                     for i in range(n):
-                        for j in range(i, min(i+6, n)):
-                            seg_text = " ".join(w.get("text", "") for w in wlist[i:j+1])
+                        for j in range(i, min(i + 6, n)):
+                            seg_text = " ".join(
+                                w.get("text", "") for w in wlist[i : j + 1]
+                            )
                             seg_low = seg_text.lower()
                             for label, pats in targets.items():
                                 if label in centers:
@@ -431,9 +532,12 @@ try:
                         # no need to scan more lines
                         break
                 return centers
+
             # Prefer global centers when available to enforce stable horizontal mapping over the whole PDF
             local_col_centers = detect_column_centers(lines_iter)
-            use_col_centers = global_col_centers if global_col_centers else local_col_centers
+            use_col_centers = (
+                global_col_centers if global_col_centers else local_col_centers
+            )
             # Precompute x-boundaries for buckets if detected (prefer global)
             bucket_labels_order = ["0-30", "31-45", "45-60", "60-90", "91+"]
             bucket_bounds = None
@@ -441,7 +545,14 @@ try:
                 bucket_bounds = global_bucket_bounds
             else:
                 if any(lbl in local_col_centers for lbl in bucket_labels_order):
-                    items = sorted([(lbl, x) for lbl, x in local_col_centers.items() if lbl in bucket_labels_order], key=lambda t: t[1])
+                    items = sorted(
+                        [
+                            (lbl, x)
+                            for lbl, x in local_col_centers.items()
+                            if lbl in bucket_labels_order
+                        ],
+                        key=lambda t: t[1],
+                    )
                     xs_sorted = [x for _, x in items]
                     mids = []
                     for a, b in zip(xs_sorted, xs_sorted[1:]):
@@ -465,7 +576,9 @@ try:
                         pass  # do not treat as a customer header
                     else:
                         # First: try both ID and Name on the same line
-                        m_both = cust_header_both_re.match(line_stripped) or cust_header_both_loose_re.match(line_stripped)
+                        m_both = cust_header_both_re.match(
+                            line_stripped
+                        ) or cust_header_both_loose_re.match(line_stripped)
                         if m_both:
                             current_customer_id = m_both.group(1).strip()
                             current_customer_name = m_both.group(2).strip()
@@ -481,7 +594,11 @@ try:
                 # If we are awaiting the name from the next line, capture it here (skip obvious header/footer lines)
                 if awaiting_name:
                     # First, try to capture from a labeled line like "Customer Name: XYZ Co"
-                    m_name_label = re.match(r"^Customer\s*(?:Name)?\s*:\s*(.+)$", line_stripped, flags=re.IGNORECASE)
+                    m_name_label = re.match(
+                        r"^Customer\s*(?:Name)?\s*:\s*(.+)$",
+                        line_stripped,
+                        flags=re.IGNORECASE,
+                    )
                     if m_name_label:
                         current_customer_name = m_name_label.group(1).strip()
                         awaiting_name = False
@@ -495,12 +612,18 @@ try:
                         # fall through to normal parsing of this line
                     else:
                         # Otherwise, if it's not a header/footer, treat as the name
-                        if not re.search(r"(Receivables Management|DETAIL HISTORICAL AGED TRIAL BALANCE|Page:|System:|User ID:|Customer Type:|Totals:|====|---|Document:|User Date:|Ranges:|Exclude:)", line_stripped):
+                        if not re.search(
+                            r"(Receivables Management|DETAIL HISTORICAL AGED TRIAL BALANCE|Page:|System:|User ID:|Customer Type:|Totals:|====|---|Document:|User Date:|Ranges:|Exclude:)",
+                            line_stripped,
+                        ):
                             current_customer_name = line_stripped
                             awaiting_name = False
                             continue
                 # skip page headers/footers but allow lines that contain money or doc IDs
-                if re.search(r"(Receivables Management|DETAIL HISTORICAL AGED TRIAL BALANCE|Page:|System:|User ID:|Customer Type:|Totals:|====|---|Customer:|Document:|User Date:|Ranges:|Exclude:)", line_stripped):
+                if re.search(
+                    r"(Receivables Management|DETAIL HISTORICAL AGED TRIAL BALANCE|Page:|System:|User ID:|Customer Type:|Totals:|====|---|Customer:|Document:|User Date:|Ranges:|Exclude:)",
+                    line_stripped,
+                ):
                     # Still check if it's a customer header
                     continue
                 tokens = line.split()
@@ -536,7 +659,10 @@ try:
                 doc_number = tokens[0]
                 doc_type = " ".join(tokens[1:date_idx]).strip()
                 # ensure doc_date is set (fallback safety)
-                doc_date = doc_date if doc_date is not None else tokens[date_idx].strip()
+                doc_date = (
+                    doc_date if doc_date is not None else tokens[date_idx].strip()
+                )
+
                 # Identify monetary tokens with x positions (use wlist when available)
                 def collect_amount_spans(word_list):
                     spans = []  # list of (text, x_center)
@@ -545,31 +671,47 @@ try:
                     while i < n:
                         w = word_list[i]
                         t = str(w.get("text", ""))
+
                         # lookahead patterns for negatives or parentheses
                         def make_span(text, i0, i1):
                             x0 = word_list[i0].get("x0", 0)
                             x1 = word_list[i1].get("x1", 0)
                             return (text, (x0 + x1) / 2.0)
+
                         if money_re.fullmatch(t):
                             spans.append(make_span(t, i, i))
                             i += 1
                             continue
-                        if t in ("(", "-") and i + 1 < n and money_re.fullmatch(word_list[i+1].get("text", "")):
-                            text = t + word_list[i+1]["text"]
+                        if (
+                            t in ("(", "-")
+                            and i + 1 < n
+                            and money_re.fullmatch(word_list[i + 1].get("text", ""))
+                        ):
+                            text = t + word_list[i + 1]["text"]
                             j = i + 1
-                            if t == "(" and j + 1 < n and str(word_list[j+1].get("text", "")) == ")":
+                            if (
+                                t == "("
+                                and j + 1 < n
+                                and str(word_list[j + 1].get("text", "")) == ")"
+                            ):
                                 text = text + ")"
                                 j = j + 1
                             spans.append(make_span(text, i, j))
                             i = j + 1
                             continue
-                        if t == "(" and i + 2 < n and money_re.fullmatch(word_list[i+1].get("text", "")) and str(word_list[i+2].get("text", "")) == ")":
-                            text = "(" + word_list[i+1]["text"] + ")"
-                            spans.append(make_span(text, i, i+2))
+                        if (
+                            t == "("
+                            and i + 2 < n
+                            and money_re.fullmatch(word_list[i + 1].get("text", ""))
+                            and str(word_list[i + 2].get("text", "")) == ")"
+                        ):
+                            text = "(" + word_list[i + 1]["text"] + ")"
+                            spans.append(make_span(text, i, i + 2))
                             i += 3
                             continue
                         i += 1
                     return spans
+
                 amounts_spans = collect_amount_spans(wlist_again or [])
                 monies = [a for a, _ in amounts_spans]
                 # Prefer using actual per-column amounts with x positions when present
@@ -579,29 +721,46 @@ try:
                     writeoff = ""
                     col_0_30 = col_31_45 = col_45_60 = col_60_90 = col_91p = ""
                     # Assign others by nearest header centers if available
-                    if bucket_bounds or any(k in (use_col_centers or {}) for k in ("Discount","Writeoff")):
+                    if bucket_bounds or any(
+                        k in (use_col_centers or {}) for k in ("Discount", "Writeoff")
+                    ):
                         # Build helper to map x to bucket
                         def bucket_for_x(xc):
                             if not bucket_bounds:
                                 return None
-                            for lbl, (l, r) in bucket_bounds:
-                                if l <= xc <= r:
+                            for lbl, (L, r) in bucket_bounds:
+                                if L <= xc <= r:
                                     return lbl
                             # If not inside any interval, pick closest center
                             if bucket_bounds:
-                                closest = min(bucket_bounds, key=lambda item: abs(((item[1][0]+item[1][1])/2.0) - xc))[0]
+                                closest = min(
+                                    bucket_bounds,
+                                    key=lambda item: abs(
+                                        ((item[1][0] + item[1][1]) / 2.0) - xc
+                                    ),
+                                )[0]
                                 return closest
                             return None
+
                         # Build helper for discount/writeoff
                         def nearest_label(xc, labels):
-                            avail = [(lbl, use_col_centers[lbl]) for lbl in labels if lbl in use_col_centers]
+                            avail = [
+                                (lbl, use_col_centers[lbl])
+                                for lbl in labels
+                                if lbl in use_col_centers
+                            ]
                             if not avail:
                                 return None
-                            return min(avail, key=lambda t: abs(t[1]-xc))[0]
+                            return min(avail, key=lambda t: abs(t[1] - xc))[0]
+
                         for other, xc in amounts_spans[1:]:
                             # try discount/writeoff first if near their centers (within 45 pts)
-                            cand = nearest_label(xc, ["Discount","Writeoff"])
-                            if cand and abs(use_col_centers.get(cand, float('inf'))-xc) <= 45:
+                            cand = nearest_label(xc, ["Discount", "Writeoff"])
+                            if (
+                                cand
+                                and abs(use_col_centers.get(cand, float("inf")) - xc)
+                                <= 45
+                            ):
                                 if cand == "Discount" and not discount:
                                     discount = other
                                     continue
@@ -620,14 +779,30 @@ try:
                             elif b == "91+" and not col_91p:
                                 col_91p = other
                         # If still empty for all buckets and we have exactly one non-zero, fall back to days logic
-                        nonzeros = [v for v in [col_0_30,col_31_45,col_45_60,col_60_90,col_91p] if v]
+                        nonzeros = [
+                            v
+                            for v in [
+                                col_0_30,
+                                col_31_45,
+                                col_45_60,
+                                col_60_90,
+                                col_91p,
+                            ]
+                            if v
+                        ]
                         if len(nonzeros) == 0 and len(amounts_spans) >= 2:
                             # try date-based single bucket
                             try:
-                                doc_dt = pd.to_datetime(doc_date, errors='coerce')
-                                rep_dt = pd.to_datetime(report_end_date, errors='coerce') if report_end_date is not None else pd.NaT
+                                doc_dt = pd.to_datetime(doc_date, errors="coerce")
+                                rep_dt = (
+                                    pd.to_datetime(report_end_date, errors="coerce")
+                                    if report_end_date is not None
+                                    else pd.NaT
+                                )
                                 if not pd.isna(doc_dt) and not pd.isna(rep_dt):
-                                    days = int((rep_dt.normalize() - doc_dt.normalize()).days)
+                                    days = int(
+                                        (rep_dt.normalize() - doc_dt.normalize()).days
+                                    )
                                     val = monies[1]
                                     if days <= 30:
                                         col_0_30 = val
@@ -646,14 +821,27 @@ try:
                         tokens_money = list(monies)
                         while len(tokens_money) < 8:
                             tokens_money.append("")
-                        _, discount, writeoff, col_0_30, col_31_45, col_45_60, col_60_90, col_91p = tokens_money[:8]
+                        (
+                            _,
+                            discount,
+                            writeoff,
+                            col_0_30,
+                            col_31_45,
+                            col_45_60,
+                            col_60_90,
+                            col_91p,
+                        ) = tokens_money[:8]
                 else:
                     # If the line only contains a single monetary value, fall back to date-based bucketing
                     amount = monies[0] if len(monies) == 1 else ""
                     col_0_30 = col_31_45 = col_45_60 = col_60_90 = col_91p = ""
                     try:
-                        doc_dt = pd.to_datetime(doc_date, errors='coerce')
-                        rep_dt = pd.to_datetime(report_end_date, errors='coerce') if report_end_date is not None else pd.NaT
+                        doc_dt = pd.to_datetime(doc_date, errors="coerce")
+                        rep_dt = (
+                            pd.to_datetime(report_end_date, errors="coerce")
+                            if report_end_date is not None
+                            else pd.NaT
+                        )
                         if not pd.isna(doc_dt) and not pd.isna(rep_dt):
                             days = int((rep_dt.normalize() - doc_dt.normalize()).days)
                             if days < 0:
@@ -672,27 +860,35 @@ try:
                         pass
                     discount = ""
                     writeoff = ""
-                rows.append({
-                    "Customer ID": current_customer_id,
-                    "Customer Name": current_customer_name,
-                    "Document Number": doc_number,
-                    "Type": doc_type,
-                    "Date": doc_date,
-                    "Discount": discount,
-                    "Writeoff": writeoff,
-                    "0-30": col_0_30,
-                    "31-45": col_31_45,
-                    "45-60": col_45_60,
-                    "60-90": col_60_90,
-                    "91+": col_91p,
-                    "Page": pagenum,
-                    "RawLine": line_stripped[:200]
-                })
+                rows.append(
+                    {
+                        "Customer ID": current_customer_id,
+                        "Customer Name": current_customer_name,
+                        "Document Number": doc_number,
+                        "Type": doc_type,
+                        "Date": doc_date,
+                        "Discount": discount,
+                        "Writeoff": writeoff,
+                        "0-30": col_0_30,
+                        "31-45": col_31_45,
+                        "45-60": col_45_60,
+                        "60-90": col_60_90,
+                        "91+": col_91p,
+                        "Page": pagenum,
+                        "RawLine": line_stripped[:200],
+                    }
+                )
     df = pd.DataFrame(rows)
     # backfill missing customer names within the same customer id group
     try:
-        if not df.empty and 'Customer ID' in df.columns and 'Customer Name' in df.columns:
-            df['Customer Name'] = df.groupby('Customer ID')['Customer Name'].transform(lambda s: s.ffill().bfill())
+        if (
+            not df.empty
+            and "Customer ID" in df.columns
+            and "Customer Name" in df.columns
+        ):
+            df["Customer Name"] = df.groupby("Customer ID")["Customer Name"].transform(
+                lambda s: s.ffill().bfill()
+            )
     except Exception:
         pass
 
@@ -701,10 +897,17 @@ try:
         try:
             if x is None or x == "":
                 return pd.NA
-            return float(str(x).replace("(", "-").replace(")", "").replace("$", "").replace(",", ""))
-        except:
+            return float(
+                str(x)
+                .replace("(", "-")
+                .replace(")", "")
+                .replace("$", "")
+                .replace(",", "")
+            )
+        except Exception:
             return pd.NA
-    for c in ["Discount","Writeoff","0-30","31-45","45-60","60-90","91+"]:
+
+    for c in ["Discount", "Writeoff", "0-30", "31-45", "45-60", "60-90", "91+"]:
         if c in df.columns:
             df[c] = df[c].apply(parse_money)
 
@@ -717,6 +920,7 @@ try:
         if not ok:
             try:
                 import glob
+
                 for cand in glob.glob(os.path.join(out_dir, "*_Parsed_Reviewed.xlsx")):
                     try:
                         ingest_reviewed_xlsx(cand)
@@ -731,26 +935,38 @@ try:
     applied_count = 0
     try:
         if not df.empty:
-            df['Signature'] = df.apply(lambda r: row_signature_from_values(r.get('Document Number'), r.get('Date'), r.get('Customer ID'), r.get('RawLine')), axis=1)
+            df["Signature"] = df.apply(
+                lambda r: row_signature_from_values(
+                    r.get("Document Number"),
+                    r.get("Date"),
+                    r.get("Customer ID"),
+                    r.get("RawLine"),
+                ),
+                axis=1,
+            )
             corr = load_corrections_merged(os.path.dirname(pdf_path))
-            entries = corr.get('entries', {}) if isinstance(corr, dict) else {}
-            by_doc = corr.get('by_doc_key', {}) if isinstance(corr, dict) else {}
+            entries = corr.get("entries", {}) if isinstance(corr, dict) else {}
+            by_doc = corr.get("by_doc_key", {}) if isinstance(corr, dict) else {}
             if entries or by_doc:
                 for i, r in df.iterrows():
                     # Signature-based fixes (highest precision)
-                    sig = r.get('Signature')
+                    sig = r.get("Signature")
                     if sig in entries:
-                        for k, v in entries[sig].get('fix', {}).items():
+                        for k, v in entries[sig].get("fix", {}).items():
                             if k in df.columns:
                                 df.at[i, k] = v
                                 applied_count += 1
                     # Doc-key-based fixes (stable across edits)
                     try:
-                        dkey = build_doc_key(r.get('Document Number'), r.get('Date'), r.get('Customer ID'))
+                        dkey = build_doc_key(
+                            r.get("Document Number"),
+                            r.get("Date"),
+                            r.get("Customer ID"),
+                        )
                     except Exception:
                         dkey = None
                     if dkey and dkey in by_doc:
-                        for k, v in by_doc[dkey].get('fix', {}).items():
+                        for k, v in by_doc[dkey].get("fix", {}).items():
                             if k in df.columns:
                                 df.at[i, k] = v
                                 applied_count += 1
@@ -761,7 +977,7 @@ try:
     def _validate_row(row):
         try:
             # Basic validation: missing name when ID present
-            if row.get('Customer ID') and not row.get('Customer Name'):
+            if row.get("Customer ID") and not row.get("Customer Name"):
                 return True
         except Exception:
             return True
@@ -769,13 +985,26 @@ try:
 
     try:
         if not df.empty:
-            df['Needs Review'] = df.apply(_validate_row, axis=1)
+            df["Needs Review"] = df.apply(_validate_row, axis=1)
     except Exception:
         pass
 
     # Build Review sheet (exclude totals; add _Corrected columns for training)
     review_cols_base = [
-        'Signature','Customer ID','Customer Name','Document Number','Type','Date','0-30','31-45','45-60','60-90','91+','Page','RawLine','Needs Review'
+        "Signature",
+        "Customer ID",
+        "Customer Name",
+        "Document Number",
+        "Type",
+        "Date",
+        "0-30",
+        "31-45",
+        "45-60",
+        "60-90",
+        "91+",
+        "Page",
+        "RawLine",
+        "Needs Review",
     ]
     df_for_review = df.copy()
     # Drop rows that will be totals later by detecting a literal 'Totals' in Customer ID after we add it; here we don't have it yet.
@@ -789,8 +1018,13 @@ try:
                 pass
 
     # Add totals row at bottom for money columns
-    money_cols_keep = [c for c in ["0-30","31-45","45-60","60-90","91+"] if c in df.columns]
-    totals_row = {col: (df[col].sum(skipna=True) if col in money_cols_keep else "") for col in df.columns}
+    money_cols_keep = [
+        c for c in ["0-30", "31-45", "45-60", "60-90", "91+"] if c in df.columns
+    ]
+    totals_row = {
+        col: (df[col].sum(skipna=True) if col in money_cols_keep else "")
+        for col in df.columns
+    }
     # Additionally, place the grand total (sum of aging buckets) into the 5th column of the totals row
     try:
         if len(df.columns) >= 10 and money_cols_keep:
@@ -814,18 +1048,27 @@ try:
     try:
         # Exclude totals row
         df_rev = df_for_review.copy()
-        if 'Customer ID' in df_rev.columns:
-            df_rev = df_rev[df_rev['Customer ID'] != 'Totals']
+        if "Customer ID" in df_rev.columns:
+            df_rev = df_rev[df_rev["Customer ID"] != "Totals"]
         # Ensure columns exist
         for c in review_cols_base:
             if c not in df_rev.columns:
                 df_rev[c] = pd.NA
         df_rev = df_rev[review_cols_base]
         # Add editable corrected columns (Amount removed by request)
-        corrected_targets = ['Customer Name','Type','Date','0-30','31-45','45-60','60-90','91+']
+        corrected_targets = [
+            "Customer Name",
+            "Type",
+            "Date",
+            "0-30",
+            "31-45",
+            "45-60",
+            "60-90",
+            "91+",
+        ]
         for t in corrected_targets:
             df_rev[f"{t}_Corrected"] = pd.NA
-        df_rev['Review Comments'] = ""
+        df_rev["Review Comments"] = ""
     except Exception:
         df_rev = pd.DataFrame()
 
@@ -843,7 +1086,7 @@ try:
 
     # Try saving; if the target file is open/locked, save with a numeric suffix
     def write_formatted_excel_both(df_parsed, df_review, path_):
-        money_cols = ["0-30","31-45","45-60","60-90","91+"]
+        money_cols = ["0-30", "31-45", "45-60", "60-90", "91+"]
         try:
             with pd.ExcelWriter(path_, engine="xlsxwriter") as writer:
                 # Parsed sheet with formatting
@@ -851,28 +1094,48 @@ try:
                 df_parsed.to_excel(writer, index=False, sheet_name=sheet_parsed)
                 workbook = writer.book
                 ws = writer.sheets[sheet_parsed]
-                cur_fmt = workbook.add_format({"num_format": "$#,##0.00;[Red]-$#,##0.00"})
+                cur_fmt = workbook.add_format(
+                    {"num_format": "$#,##0.00;[Red]-$#,##0.00"}
+                )
                 center_fmt = workbook.add_format({"align": "center"})
                 bold_top_fmt = workbook.add_format({"bold": True, "top": 2})
                 totals_row_idx = len(df_parsed)
                 for idx, col in enumerate(df_parsed.columns):
                     series = df_parsed[col]
                     if col in money_cols:
+
                         def disp_len(v):
                             try:
                                 if pd.isna(v):
                                     return 0
-                                return len(f"${abs(float(v)):,.2f}") + (1 if float(v) < 0 else 0)
+                                return len(f"${abs(float(v)):,.2f}") + (
+                                    1 if float(v) < 0 else 0
+                                )
                             except Exception:
                                 s = str(v)
                                 return len(s)
-                        max_len = max(len(str(col)), max((disp_len(v) for v in series), default=0)) + 2
+
+                        max_len = (
+                            max(
+                                len(str(col)),
+                                max((disp_len(v) for v in series), default=0),
+                            )
+                            + 2
+                        )
                         ws.set_column(idx, idx, max_len, cur_fmt)
                     else:
+
                         def text_len(v):
                             s = "" if pd.isna(v) else str(v)
                             return len(s)
-                        max_len = max(len(str(col)), max((text_len(v) for v in series), default=0)) + 2
+
+                        max_len = (
+                            max(
+                                len(str(col)),
+                                max((text_len(v) for v in series), default=0),
+                            )
+                            + 2
+                        )
                         if col in ("Page", "Type", "Date"):
                             ws.set_column(idx, idx, max_len, center_fmt)
                         else:
@@ -892,8 +1155,9 @@ try:
                 sheet_parsed = "Parsed"
                 df_parsed.to_excel(writer, index=False, sheet_name=sheet_parsed)
                 ws = writer.sheets[sheet_parsed]
+                from openpyxl.styles import Alignment, Border, Font, Side
                 from openpyxl.utils import get_column_letter
-                from openpyxl.styles import Alignment, Border, Side, Font
+
                 totals_row_num = len(df_parsed) + 1
                 for j, col in enumerate(df_parsed.columns, start=1):
                     col_letter = get_column_letter(j)
@@ -902,24 +1166,44 @@ try:
                         for i in range(2, len(df_parsed) + 2):
                             cell = ws.cell(row=i, column=j)
                             cell.number_format = num_fmt
+
                         def disp_len(v):
                             try:
                                 if pd.isna(v):
                                     return 0
-                                return len(f"${abs(float(v)):,.2f}") + (1 if float(v) < 0 else 0)
+                                return len(f"${abs(float(v)):,.2f}") + (
+                                    1 if float(v) < 0 else 0
+                                )
                             except Exception:
                                 s = str(v)
                                 return len(s)
-                        max_len = max(len(str(col)), max((disp_len(v) for v in df_parsed[col]), default=0)) + 2
+
+                        max_len = (
+                            max(
+                                len(str(col)),
+                                max((disp_len(v) for v in df_parsed[col]), default=0),
+                            )
+                            + 2
+                        )
                     else:
+
                         def text_len(v):
                             s = "" if pd.isna(v) else str(v)
                             return len(s)
-                        max_len = max(len(str(col)), max((text_len(v) for v in df_parsed[col]), default=0)) + 2
+
+                        max_len = (
+                            max(
+                                len(str(col)),
+                                max((text_len(v) for v in df_parsed[col]), default=0),
+                            )
+                            + 2
+                        )
                     ws.column_dimensions[col_letter].width = max_len
                     if col in ("Page", "Type", "Date"):
                         for i in range(2, len(df_parsed) + 2):
-                            ws.cell(row=i, column=j).alignment = Alignment(horizontal="center")
+                            ws.cell(row=i, column=j).alignment = Alignment(
+                                horizontal="center"
+                            )
                 # totals styling
                 top_side = Side(style="medium")
                 for j in range(1, len(df_parsed.columns) + 1):
@@ -928,7 +1212,9 @@ try:
                     if ws.cell(row=2, column=j).number_format:
                         cell.number_format = ws.cell(row=2, column=j).number_format
                     b = cell.border or Border()
-                    cell.border = Border(top=top_side, left=b.left, right=b.right, bottom=b.bottom)
+                    cell.border = Border(
+                        top=top_side, left=b.left, right=b.right, bottom=b.bottom
+                    )
                 # Review sheet simple
                 if df_review is not None and not df_review.empty:
                     sheet_rev = "Review"
@@ -936,14 +1222,20 @@ try:
                     ws2 = writer.sheets[sheet_rev]
                     for j, col in enumerate(df_review.columns, start=1):
                         col_letter = get_column_letter(j)
-                        ws2.column_dimensions[col_letter].width = min(max(12, len(str(col)) + 2), 60)
+                        ws2.column_dimensions[col_letter].width = min(
+                            max(12, len(str(col)) + 2), 60
+                        )
 
     def try_save_both(df_parsed, df_review, xlsx):
         write_formatted_excel_both(df_parsed, df_review, xlsx)
 
     try:
         try_save_both(df, df_rev, out_path)
-        result = {"excel": out_path, "rows": len(df), "applied_corrections": applied_count}
+        result = {
+            "excel": out_path,
+            "rows": len(df),
+            "applied_corrections": applied_count,
+        }
     except PermissionError:
         base = os.path.splitext(out_path)[0]
         saved = False
@@ -951,7 +1243,11 @@ try:
             alt_xlsx = f"{base}_v{i}.xlsx"
             try:
                 try_save_both(df, df_rev, alt_xlsx)
-                result = {"excel": alt_xlsx, "rows": len(df), "note": "Original file locked; saved with version suffix."}
+                result = {
+                    "excel": alt_xlsx,
+                    "rows": len(df),
+                    "note": "Original file locked; saved with version suffix.",
+                }
                 saved = True
                 break
             except PermissionError:
@@ -960,13 +1256,17 @@ try:
             raise
     except OSError as e:
         # Some environments surface permission denials as generic OSError
-        if hasattr(e, 'winerror') or 'denied' in str(e).lower():
+        if hasattr(e, "winerror") or "denied" in str(e).lower():
             base = os.path.splitext(out_path)[0]
             for i in range(1, 100):
                 alt_xlsx = f"{base}_v{i}.xlsx"
                 try:
                     try_save_both(df, df_rev, alt_xlsx)
-                    result = {"excel": alt_xlsx, "rows": len(df), "note": "Original file locked; saved with version suffix."}
+                    result = {
+                        "excel": alt_xlsx,
+                        "rows": len(df),
+                        "note": "Original file locked; saved with version suffix.",
+                    }
                     break
                 except Exception:
                     continue
