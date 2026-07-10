@@ -1,3 +1,7 @@
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+
 export type PdfWord = {
 	text: string;
 	x0: number;
@@ -22,6 +26,8 @@ export type PdfDocument = {
 	pages: PdfPage[];
 };
 
+const require = createRequire(import.meta.url);
+
 function itemTransform(item: { transform?: number[]; width?: number; str?: string }): PdfWord | null {
 	const t = item.transform;
 	if (!t || t.length < 6) return null;
@@ -34,19 +40,27 @@ function itemTransform(item: { transform?: number[]; width?: number; str?: strin
 	return { text, x0, x1, top, xc: (x0 + x1) / 2 };
 }
 
+function ensurePdfWorker(pdfjs: {
+	GlobalWorkerOptions: { workerSrc: string };
+}): void {
+	if (pdfjs.GlobalWorkerOptions.workerSrc) return;
+	const root = dirname(require.resolve("pdfjs-dist/package.json"));
+	pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(
+		join(root, "legacy/build/pdf.worker.mjs"),
+	).href;
+}
+
 /** Extract positioned words/lines from a PDF buffer via pdfjs. */
 export async function extractPdf(data: ArrayBuffer | Uint8Array): Promise<PdfDocument> {
 	const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-	// Server-side: no worker
-	pdfjs.GlobalWorkerOptions.workerSrc = "";
+	ensurePdfWorker(pdfjs);
 
 	const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
 	const loadingTask = pdfjs.getDocument({
 		data: bytes,
 		useSystemFonts: true,
 		isEvalSupported: false,
-		disableWorker: true,
-	} as Parameters<typeof pdfjs.getDocument>[0]);
+	});
 
 	const doc = await loadingTask.promise;
 	const pages: PdfPage[] = [];

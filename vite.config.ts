@@ -10,7 +10,8 @@ export default defineConfig({
     strictPort: true,
   },
   ssr: {
-    noExternal: ["pdfjs-dist"],
+    // Keep pdfjs external so GlobalWorkerOptions + worker file resolve on Bun/Node
+    external: ["pdfjs-dist"],
   },
   optimizeDeps: {
     exclude: ["pdfjs-dist"],

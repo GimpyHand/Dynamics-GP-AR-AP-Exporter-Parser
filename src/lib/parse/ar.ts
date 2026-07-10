@@ -338,7 +338,15 @@ export function parseArDocument(
 
 			const docNumber = tokens[0];
 			const docType = tokens.slice(1, dateIdx).join(" ").trim();
-			const amounts = collectAmountSpans(line.words);
+			let amounts = collectAmountSpans(line.words);
+			// Fallback when PDF emits whole line as one glyph run (common in synthetic PDFs)
+			if (amounts.length === 0) {
+				for (const tok of tokens) {
+					if (new RegExp(`^${moneyRe.source}$`).test(tok)) {
+						amounts.push([tok, 0]);
+					}
+				}
+			}
 			const monies = amounts.map(([a]) => a);
 
 			let col_0_30 = "";
