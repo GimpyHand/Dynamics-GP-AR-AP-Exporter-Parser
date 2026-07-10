@@ -1,45 +1,33 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-
-# Virtual environments
-.venv/
-venv/
-env/
-.env/
-.env
-.python-version
-
-# Build artifacts
+# Dependencies / build
+node_modules/
+.svelte-kit/
 build/
 dist/
-*.egg-info/
-.eggs/
+.bun/
 
-# PyInstaller (keep the .spec in repo; do NOT ignore it)
-# *.spec  # intentionally not ignored
+# Env / data
+.env
+data/
+uploads/
+logs/
 
-# Test/Type caches
+# Python legacy
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Caches / logs
+*.log
 .pytest_cache/
 .mypy_cache/
-.pyre/
 
-# Logs
-*.log
-
-# Editors/IDE
+# Editors / OS
 .vscode/
 .idea/
-*.iml
-
-# OS/OneDrive
 .DS_Store
 Thumbs.db
-desktop.ini
 ~$*
-
-# Misc
 *.bak
 *.tmp
 *.swp

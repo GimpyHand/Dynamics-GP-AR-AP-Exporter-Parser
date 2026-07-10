@@ -1,0 +1,33 @@
+{
+  "name": "gp-convert",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev --port 4280 --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --port 4280",
+    "start": "bun build/index.js",
+    "test": "bun test",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "dependencies": {
+    "@sveltejs/adapter-node": "^5.5.7",
+    "@sveltejs/kit": "^2.20.0",
+    "clsx": "^2.1.1",
+    "lucide-svelte": "^0.487.0",
+    "pdfjs-dist": "^4.10.38",
+    "tailwind-merge": "^3.0.2",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.2/xlsx-0.20.2.tgz"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "@tailwindcss/vite": "^4.3.1",
+    "@types/bun": "latest",
+    "svelte": "^5.23.0",
+    "svelte-check": "^4.1.5",
+    "tailwindcss": "^4.3.1",
+    "typescript": "^5.6.3",
+    "vite": "^6.3.6"
+  }
+}
