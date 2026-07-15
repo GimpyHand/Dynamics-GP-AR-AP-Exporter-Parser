@@ -76,8 +76,17 @@ export async function extractPdf(data: ArrayBuffer | Uint8Array): Promise<PdfDoc
 		}
 
 		const linesMap = new Map<number, PdfWord[]>();
+		const lineTops: number[] = [];
+		const lineKey = (top: number) => {
+			for (const t of lineTops) {
+				if (Math.abs(t - top) <= 3) return t;
+			}
+			const k = Math.round(top);
+			lineTops.push(k);
+			return k;
+		};
 		for (const w of words) {
-			const key = Math.round(w.top);
+			const key = lineKey(w.top);
 			const list = linesMap.get(key) ?? [];
 			list.push(w);
 			linesMap.set(key, list);

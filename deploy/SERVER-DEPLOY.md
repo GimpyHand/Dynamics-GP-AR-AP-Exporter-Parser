@@ -56,5 +56,4 @@ curl -sf http://192.168.2.136/gp-convert/ | head
 ## Notes
 
 - Build uses `BASE_PATH=/gp-convert`
-- Corrections JSON: `/var/www/apps/gp-convert/data/ar_corrections.json`
 - `.env` is not overwritten by `update.sh`

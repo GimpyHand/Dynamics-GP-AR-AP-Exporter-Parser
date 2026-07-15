@@ -21,7 +21,11 @@
 	--color-ring: #628296;
 	--color-brand-grey: #28232a;
 	--color-brand-navy: #002b49;
+	--color-brand-blue: #628296;
 	--color-brand-darkgreen: #444d32;
+	--color-slate-50: #e6e7e8;
+	--color-slate-200: #bbbdc0;
+	--color-slate-400: #939597;
 	--radius-sm: 0.375rem;
 	--radius-md: 0.5rem;
 	--radius-lg: 0.75rem;
@@ -39,10 +43,8 @@
 	}
 
 	body {
-		@apply bg-background text-foreground antialiased;
+		@apply bg-slate-50 text-brand-navy;
 		font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-		line-height: 1.35;
-		font-size: 0.875rem;
 	}
 
 	::selection {
@@ -56,10 +58,168 @@
 	}
 }
 
-.table-head {
-	@apply bg-muted text-xs uppercase tracking-[0.2em] text-muted-foreground;
+@media (prefers-reduced-motion: reduce) {
+	.header-logo-morph {
+		transition: none !important;
+	}
 }
 
-.table-head th {
-	@apply px-4 py-3 text-left font-medium;
+.header-logo-morph {
+	width: 5rem;
+	flex-shrink: 0;
+	transition: width 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@media (min-width: 1381px) {
+	.header-logo-morph {
+		width: 150px;
+	}
+}
+
+.header-logo-morph img {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+
+.help-tooltip-root {
+	--help-icon-size: 36px;
+	--help-tooltip-width: 288px;
+	--help-tooltip-min-scale: calc(var(--help-icon-size) / var(--help-tooltip-width));
+	--help-tooltip-duration: 0.42s;
+	--help-tooltip-ease: cubic-bezier(0.32, 0.72, 0, 1);
+	--help-tooltip-radius: 0.75rem;
+}
+
+.help-tooltip-root[data-help-tooltip] {
+	z-index: 110;
+	display: inline-flex;
+	width: var(--help-icon-size);
+	height: var(--help-icon-size);
+}
+
+.help-tooltip-root.is-open {
+	z-index: 110;
+}
+
+.help-tooltip-trigger {
+	border: 0;
+	background: transparent;
+	padding: 0;
+	cursor: default;
+}
+
+.help-tooltip-trigger:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 2px color-mix(in srgb, #628296 30%, transparent);
+	border-radius: 0.25rem;
+}
+
+.help-tooltip-icon {
+	display: block;
+	width: var(--help-icon-size);
+	height: var(--help-icon-size);
+}
+
+.help-tooltip-bubble {
+	position: relative;
+	transform: scale(var(--help-tooltip-min-scale));
+	opacity: 0;
+	border-radius: 0.375rem;
+	border: 1px solid transparent;
+	background-color: #ffffff;
+	padding: 0.75rem;
+	text-align: left;
+	font-size: 0.75rem;
+	font-weight: 400;
+	line-height: 1.625;
+	color: #002b49;
+	box-shadow: none;
+	transition:
+		transform var(--help-tooltip-duration) var(--help-tooltip-ease),
+		border-radius var(--help-tooltip-duration) var(--help-tooltip-ease),
+		opacity 0.16s ease,
+		border-color 0.16s ease,
+		box-shadow 0.16s ease;
+	will-change: transform, opacity;
+}
+
+.help-tooltip-bubble.is-open {
+	transform: scale(1);
+	opacity: 1;
+	border-radius: var(--help-tooltip-radius);
+	border-color: #bbbdc0;
+	box-shadow:
+		0 10px 15px -3px rgb(187 189 192 / 0.6),
+		0 4px 6px -4px rgb(187 189 192 / 0.6);
+	transition:
+		transform var(--help-tooltip-duration) var(--help-tooltip-ease),
+		border-radius var(--help-tooltip-duration) var(--help-tooltip-ease),
+		opacity 0.2s ease 0.1s,
+		border-color 0.2s ease 0.1s,
+		box-shadow 0.2s ease 0.1s;
+}
+
+.help-tooltip-arrow {
+	position: absolute;
+	z-index: -1;
+	width: 0.625rem;
+	height: 0.625rem;
+	border: 1px solid #bbbdc0;
+	background-color: #ffffff;
+	transform: translateX(-50%) rotate(45deg);
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.16s ease;
+}
+
+.help-tooltip-arrow[data-placement="top"] {
+	bottom: -0.3125rem;
+}
+
+.help-tooltip-arrow[data-placement="bottom"] {
+	top: -0.3125rem;
+}
+
+.help-tooltip-bubble.is-open .help-tooltip-arrow {
+	opacity: 1;
+	transition-delay: 0.12s;
+}
+
+.help-tooltip-content {
+	display: block;
+	opacity: 0;
+	transition: opacity 0.16s ease;
+	transition-delay: 0s;
+}
+
+.help-tooltip-content p {
+	margin: 0 0 0.5rem;
+}
+
+.help-tooltip-content p:last-child {
+	margin-bottom: 0;
+}
+
+.help-tooltip-content strong {
+	font-weight: 600;
+}
+
+.help-tooltip-bubble.is-open .help-tooltip-content {
+	opacity: 1;
+	transition-delay: 0.14s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.help-tooltip-root {
+		--help-tooltip-duration: 0.01ms;
+	}
+
+	.help-tooltip-bubble {
+		will-change: auto;
+	}
+
+	.help-tooltip-bubble.is-open .help-tooltip-content {
+		transition-delay: 0s;
+	}
 }

@@ -13,7 +13,7 @@
 
 <div
 	class={cn(
-		"rounded-2xl bg-card p-4 shadow-lg shadow-[#bbbdc0]/60 sm:p-6",
+		"w-full rounded-2xl bg-white p-4 shadow-lg shadow-slate-200/60 sm:p-6",
 		className,
 	)}
 >

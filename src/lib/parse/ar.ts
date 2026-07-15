@@ -1,10 +1,4 @@
 import type { PdfDocument, PdfLine, PdfWord } from "./pdf";
-import {
-	buildDocKey,
-	type CorrectionsStore,
-	emptyCorrections,
-	rowSignature,
-} from "./corrections";
 import { parseMoney as parseMoneyAp } from "./ap";
 
 export type ArRow = {
@@ -20,26 +14,6 @@ export type ArRow = {
 	"91+": number | null;
 	Page: number;
 	"Needs Review"?: boolean;
-};
-
-export type ArReviewRow = ArRow & {
-	Signature: string;
-	RawLine: string;
-	"Customer Name_Corrected": null;
-	Type_Corrected: null;
-	Date_Corrected: null;
-	"0-30_Corrected": null;
-	"31-45_Corrected": null;
-	"45-60_Corrected": null;
-	"60-90_Corrected": null;
-	"91+_Corrected": null;
-	"Review Comments": string;
-};
-
-export type ArParseResult = {
-	parsed: ArRow[];
-	review: ArReviewRow[];
-	appliedCorrections: number;
 };
 
 const dateRe = /(?:\d{4}[-\/]\d{2}[-\/]\d{2}|\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4})/;
@@ -102,6 +76,165 @@ function detectColumnCenters(lines: PdfLine[]): Partial<Record<BucketLabel, numb
 	return centers;
 }
 
+function detectCentersFromTotalsLines(lines: PdfLine[]): Partial<Record<BucketLabel, number>> {
+	const acc: Record<BucketLabel, number[]> = {
+		"0-30": [],
+		"31-45": [],
+		"45-60": [],
+		"60-90": [],
+		"91+": [],
+	};
+	for (const { words, text } of lines) {
+		const t = text.trim();
+		if (!/^Totals:/i.test(t)) continue;
+		const spans = collectAmountSpans(words, "x1");
+		if (spans.length >= 6) {
+			for (let i = 0; i < 5; i++) acc[BUCKET_ORDER[i]].push(spans[i + 1][1]);
+		} else if (spans.length >= 5) {
+			for (let i = 0; i < 5; i++) acc[BUCKET_ORDER[i]].push(spans[i][1]);
+		}
+	}
+	const out: Partial<Record<BucketLabel, number>> = {};
+	for (const lbl of BUCKET_ORDER) {
+		if (acc[lbl].length) out[lbl] = median(acc[lbl]);
+	}
+	return out;
+}
+
+function isMoneyOnlyContinuation(line: PdfLine): boolean {
+	const t = line.text.trim();
+	if (!t || /^Totals:/i.test(t)) return false;
+	if (headerSkipRe.test(t)) return false;
+	if (custHeaderBothRe.test(t) || custHeaderIdOnlyRe.test(t)) return false;
+	const toks = t.split(/\s+/).filter(Boolean);
+	if (toks.length && docidRe.test(toks[0])) return false;
+	if (dateRe.test(t)) return false;
+	if (!collectAmountSpans(line.words).length) return false;
+	for (const tok of toks) {
+		if (tok === "(" || tok === ")" || tok === "-") continue;
+		if (!new RegExp(`^${moneyRe.source}$`).test(tok)) return false;
+	}
+	return true;
+}
+
+function mergeContinuationLines(lines: PdfLine[]): PdfLine[] {
+	const out: PdfLine[] = [];
+	for (const line of lines) {
+		if (isMoneyOnlyContinuation(line) && out.length) {
+			const prev = out[out.length - 1]!;
+			prev.words = [...prev.words, ...line.words].sort((a, b) => a.x0 - b.x0);
+			prev.text = prev.words.map((w) => w.text).join(" ").replace(/\s+/g, " ").trim();
+			continue;
+		}
+		out.push({ top: line.top, words: [...line.words], text: line.text });
+	}
+	return out;
+}
+
+function emptyBucketStrings(): Record<BucketLabel, string> {
+	return { "0-30": "", "31-45": "", "45-60": "", "60-90": "", "91+": "" };
+}
+
+function parseBucketAmount(s: string): number | null {
+	const v = parseMoney(s);
+	if (v == null || v === 0) return null;
+	return v;
+}
+
+function bucketForNearest(
+	centers: Partial<Record<BucketLabel, number>>,
+): ((xc: number) => BucketLabel | null) | null {
+	const items = BUCKET_ORDER.filter((l) => centers[l] != null).map(
+		(l) => [l, centers[l]!] as [BucketLabel, number],
+	);
+	if (items.length < 2) return null;
+	return (xc: number) => {
+		let best: BucketLabel | null = null;
+		let bestDist = Infinity;
+		for (const [lbl, c] of items) {
+			const d = Math.abs(c - xc);
+			if (d < bestDist) {
+				bestDist = d;
+				best = lbl;
+			}
+		}
+		return best;
+	};
+}
+
+function assignBucketAmounts(
+	words: PdfWord[],
+	tokens: string[],
+	docDate: string,
+	reportEnd: Date | null,
+	bucketBounds: Array<[BucketLabel, [number, number]]> | null,
+	nearestCenters: Partial<Record<BucketLabel, number>> | null = null,
+): Record<BucketLabel, string> {
+	const cols = emptyBucketStrings();
+	let amounts = collectAmountSpans(words, "x1");
+	if (amounts.length === 0) {
+		for (const tok of tokens) {
+			if (new RegExp(`^${moneyRe.source}$`).test(tok)) amounts.push([tok, 0]);
+		}
+	}
+
+	const bucketNearest = nearestCenters ? bucketForNearest(nearestCenters) : null;
+
+	const bucketForX = (xc: number): BucketLabel | null => {
+		if (bucketNearest) return bucketNearest(xc);
+		if (!bucketBounds) return null;
+		for (const [lbl, [L, R]] of bucketBounds) {
+			if (L <= xc && xc <= R) return lbl;
+		}
+		let best: BucketLabel | null = null;
+		let bestDist = Infinity;
+		for (const [lbl, [L, R]] of bucketBounds) {
+			const mid = (L + R) / 2;
+			const d = Math.abs(mid - xc);
+			if (d < bestDist) {
+				bestDist = d;
+				best = lbl;
+			}
+		}
+		return best;
+	};
+
+	const applyDateFallback = (primary: string) => {
+		const days = daysBetween(docDate, reportEnd);
+		if (days == null || !primary) return;
+		cols[bucketByDays(Math.max(0, days))] = primary;
+	};
+
+	if (amounts.length >= 2 && (bucketBounds || bucketNearest)) {
+		const assigned = emptyBucketStrings();
+		for (const [val, xc] of amounts.slice(1)) {
+			const b = bucketForX(xc);
+			if (b && !assigned[b]) assigned[b] = val;
+		}
+		const nonzeros = BUCKET_ORDER.filter((b) => {
+			const v = parseMoney(assigned[b]);
+			return v != null && v !== 0;
+		});
+		if (nonzeros.length) return assigned;
+		const primary = amounts[1]?.[0] ?? amounts[0]?.[0] ?? "";
+		applyDateFallback(primary);
+		return cols;
+	}
+
+	if (amounts.length >= 2 && !bucketBounds) {
+		const primary = amounts[1]?.[0] ?? amounts[0]?.[0] ?? "";
+		applyDateFallback(primary);
+		return cols;
+	}
+
+	const primary = amounts.find(([t]) => {
+		const v = parseMoney(t);
+		return v != null && v !== 0;
+	})?.[0];
+	if (primary) applyDateFallback(primary);
+	return cols;
+}
+
 function buildBucketBounds(
 	centers: Partial<Record<BucketLabel, number>>,
 ): Array<[BucketLabel, [number, number]]> | null {
@@ -111,18 +244,38 @@ function buildBucketBounds(
 	if (items.length < 2) return null;
 	const xs = items.map(([, x]) => x);
 	const mids = xs.slice(0, -1).map((a, i) => (a + xs[i + 1]) / 2);
-	const bounds = [xs[0] - 45, ...mids, xs[xs.length - 1] + 45];
+	const bounds = [xs[0] - 30, ...mids, xs[xs.length - 1] + 30];
 	return items.map(([lbl], i) => [lbl, [bounds[i], bounds[i + 1]]]);
 }
 
-function collectAmountSpans(words: PdfWord[]): Array<[string, number]> {
+function collectAmountSpans(
+	words: PdfWord[],
+	pos: "x0" | "xc" | "x1" = "xc",
+): Array<[string, number]> {
 	const spans: Array<[string, number]> = [];
 	let i = 0;
 	const n = words.length;
+	const px = (w: PdfWord) => (pos === "x0" ? w.x0 : pos === "x1" ? w.x1 : w.xc);
 	while (i < n) {
 		const t = words[i].text;
+		const hyphenMoney = t.match(/^(\(?-?\$?\d{1,3}(?:,\d{3})*\.\d{2})-(-?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?)$/);
+		if (hyphenMoney) {
+			const w = words[i];
+			let first = hyphenMoney[1];
+			let second = hyphenMoney[2];
+			if (t.includes(".00-$") && !second.startsWith("-") && !second.startsWith("(")) {
+				second = `-${second}`;
+			}
+			const totalLen = t.length;
+			const firstLen = first.length;
+			const splitX = w.x0 + (w.x1 - w.x0) * (firstLen / totalLen);
+			spans.push([first, pos === "x1" ? splitX : w.x0]);
+			spans.push([second, pos === "x1" ? w.x1 : splitX]);
+			i++;
+			continue;
+		}
 		if (moneyRe.test(t) && new RegExp(`^${moneyRe.source}$`).test(t)) {
-			spans.push([t, words[i].xc]);
+			spans.push([t, px(words[i])]);
 			i++;
 			continue;
 		}
@@ -137,7 +290,7 @@ function collectAmountSpans(words: PdfWord[]): Array<[string, number]> {
 				text += ")";
 				j++;
 			}
-			spans.push([text, (words[i].x0 + words[j].x1) / 2]);
+			spans.push([text, pos === "x1" ? words[j].x1 : words[i].x0]);
 			i = j + 1;
 			continue;
 		}
@@ -177,7 +330,24 @@ function detectReportEndDate(doc: PdfDocument, fileName: string): Date | null {
 		const d = Date.parse(mFname[0]);
 		if (!Number.isNaN(d)) return new Date(d);
 	}
+	const mMonthYear = fileName.match(
+		/(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})/i,
+	);
+	if (mMonthYear) {
+		const d = Date.parse(`${mMonthYear[1]} 1, ${mMonthYear[2]}`);
+		if (!Number.isNaN(d)) {
+			const end = new Date(d);
+			end.setMonth(end.getMonth() + 1, 0);
+			end.setHours(0, 0, 0, 0);
+			return end;
+		}
+	}
 	const first = doc.pages[0]?.text ?? "";
+	const mAging = first.match(/Aging\s*Date\s*:\s*(\d{4}-\d{2}-\d{2})/i);
+	if (mAging) {
+		const d = Date.parse(mAging[1]);
+		if (!Number.isNaN(d)) return new Date(d);
+	}
 	const mUser = first.match(/User\s*Date\s*:\s*(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})/i);
 	if (mUser) {
 		const d = Date.parse(mUser[1]);
@@ -188,17 +358,13 @@ function detectReportEndDate(doc: PdfDocument, fileName: string): Date | null {
 	return today;
 }
 
-type RawAr = ArRow & { RawLine: string; Signature?: string; Discount?: string; Writeoff?: string };
+type RawAr = ArRow & { RawLine: string; Discount?: string; Writeoff?: string };
 
 export function parseArDocument(
 	doc: PdfDocument,
-	opts: {
-		fileName?: string;
-		corrections?: CorrectionsStore;
-	} = {},
-): ArParseResult {
+	opts: { fileName?: string } = {},
+): ArRow[] {
 	const fileName = opts.fileName ?? "";
-	const corrections = opts.corrections ?? emptyCorrections();
 	const reportEnd = detectReportEndDate(doc, fileName);
 
 	// Global column centers
@@ -221,8 +387,12 @@ export function parseArDocument(
 		}
 	}
 
-	const globalCenters: Partial<Record<BucketLabel, number>> = {};
+	const allLines = doc.pages.flatMap((p) => p.lines);
+	const totalsCenters = detectCentersFromTotalsLines(allLines);
+
+	const globalCenters: Partial<Record<BucketLabel, number>> = { ...totalsCenters };
 	for (const lbl of BUCKET_ORDER) {
+		if (globalCenters[lbl] != null) continue;
 		if (centersAccum[lbl].length) globalCenters[lbl] = median(centersAccum[lbl]);
 	}
 
@@ -256,10 +426,16 @@ export function parseArDocument(
 
 	for (const page of doc.pages) {
 		const localCenters = detectColumnCenters(page.lines);
-		const useCenters = Object.keys(globalCenters).length ? globalCenters : localCenters;
-		const bucketBounds = globalBounds ?? buildBucketBounds(localCenters);
+		const pageTotalsCenters = detectCentersFromTotalsLines(page.lines);
+		const bucketBounds =
+			buildBucketBounds(pageTotalsCenters) ??
+			globalBounds ??
+			buildBucketBounds(localCenters);
+		const bucketNearest =
+			Object.keys(pageTotalsCenters).length >= 4 ? pageTotalsCenters : globalCenters;
+		const mergedLines = mergeContinuationLines(page.lines);
 
-		for (const line of page.lines) {
+		for (const line of mergedLines) {
 			const lineStripped = line.text.trim();
 			if (!lineStripped) continue;
 
@@ -338,76 +514,14 @@ export function parseArDocument(
 
 			const docNumber = tokens[0];
 			const docType = tokens.slice(1, dateIdx).join(" ").trim();
-			let amounts = collectAmountSpans(line.words);
-			// Fallback when PDF emits whole line as one glyph run (common in synthetic PDFs)
-			if (amounts.length === 0) {
-				for (const tok of tokens) {
-					if (new RegExp(`^${moneyRe.source}$`).test(tok)) {
-						amounts.push([tok, 0]);
-					}
-				}
-			}
-			const monies = amounts.map(([a]) => a);
-
-			let col_0_30 = "";
-			let col_31_45 = "";
-			let col_45_60 = "";
-			let col_60_90 = "";
-			let col_91p = "";
-			let discount = "";
-			let writeoff = "";
-
-			const setBucket = (b: BucketLabel | null, val: string) => {
-				if (!b || !val) return;
-				if (b === "0-30" && !col_0_30) col_0_30 = val;
-				else if (b === "31-45" && !col_31_45) col_31_45 = val;
-				else if (b === "45-60" && !col_45_60) col_45_60 = val;
-				else if (b === "60-90" && !col_60_90) col_60_90 = val;
-				else if (b === "91+" && !col_91p) col_91p = val;
-			};
-
-			const bucketForX = (xc: number): BucketLabel | null => {
-				if (!bucketBounds) return null;
-				for (const [lbl, [L, R]] of bucketBounds) {
-					if (L <= xc && xc <= R) return lbl;
-				}
-				let best: BucketLabel | null = null;
-				let bestDist = Infinity;
-				for (const [lbl, [L, R]] of bucketBounds) {
-					const mid = (L + R) / 2;
-					const d = Math.abs(mid - xc);
-					if (d < bestDist) {
-						bestDist = d;
-						best = lbl;
-					}
-				}
-				return best;
-			};
-
-			if (monies.length >= 2) {
-				if (bucketBounds) {
-					for (const [other, xc] of amounts.slice(1)) {
-						const b = bucketForX(xc);
-						setBucket(b, other);
-					}
-					const nonzeros = [col_0_30, col_31_45, col_45_60, col_60_90, col_91p].filter(
-						Boolean,
-					);
-					if (nonzeros.length === 0) {
-						const days = daysBetween(docDate, reportEnd);
-						if (days != null) setBucket(bucketByDays(days), monies[1]);
-					}
-				} else {
-					const tm = [...monies];
-					while (tm.length < 8) tm.push("");
-					[, discount, writeoff, col_0_30, col_31_45, col_45_60, col_60_90, col_91p] =
-						tm;
-				}
-			} else {
-				const amount = monies[0] ?? "";
-				const days = daysBetween(docDate, reportEnd);
-				if (days != null) setBucket(bucketByDays(Math.max(0, days)), amount);
-			}
+			const bucketCols = assignBucketAmounts(
+				line.words,
+				tokens,
+				docDate,
+				reportEnd,
+				bucketBounds,
+				bucketNearest,
+			);
 
 			rawRows.push({
 				"Customer ID": currentCustomerId,
@@ -415,13 +529,13 @@ export function parseArDocument(
 				"Document Number": docNumber,
 				Type: docType,
 				Date: docDate,
-				Discount: discount,
-				Writeoff: writeoff,
-				"0-30": parseMoney(col_0_30),
-				"31-45": parseMoney(col_31_45),
-				"45-60": parseMoney(col_45_60),
-				"60-90": parseMoney(col_60_90),
-				"91+": parseMoney(col_91p),
+				Discount: "",
+				Writeoff: "",
+				"0-30": parseBucketAmount(bucketCols["0-30"]),
+				"31-45": parseBucketAmount(bucketCols["31-45"]),
+				"45-60": parseBucketAmount(bucketCols["45-60"]),
+				"60-90": parseBucketAmount(bucketCols["60-90"]),
+				"91+": parseBucketAmount(bucketCols["91+"]),
 				Page: page.pageNumber,
 				RawLine: lineStripped.slice(0, 200),
 			});
@@ -441,63 +555,9 @@ export function parseArDocument(
 		}
 	}
 
-	// Apply corrections
-	let applied = 0;
 	for (const r of rawRows) {
-		const sig = rowSignature(
-			r["Document Number"],
-			r.Date,
-			r["Customer ID"],
-			r.RawLine,
-		);
-		r.Signature = sig;
-		const entry = corrections.entries[sig];
-		if (entry?.fix) {
-			for (const [k, v] of Object.entries(entry.fix)) {
-				if (k in r) {
-					(r as Record<string, unknown>)[k] = v;
-					applied++;
-				}
-			}
-		}
-		const dkey = buildDocKey(r["Document Number"], r.Date, r["Customer ID"]);
-		const byDoc = corrections.by_doc_key[dkey];
-		if (byDoc?.fix) {
-			for (const [k, v] of Object.entries(byDoc.fix)) {
-				if (k in r) {
-					(r as Record<string, unknown>)[k] = v;
-					applied++;
-				}
-			}
-		}
 		r["Needs Review"] = Boolean(r["Customer ID"] && !r["Customer Name"]);
 	}
-
-	const review: ArReviewRow[] = rawRows.map((r) => ({
-		Signature: r.Signature!,
-		"Customer ID": r["Customer ID"],
-		"Customer Name": r["Customer Name"],
-		"Document Number": r["Document Number"],
-		Type: r.Type,
-		Date: r.Date,
-		"0-30": r["0-30"],
-		"31-45": r["31-45"],
-		"45-60": r["45-60"],
-		"60-90": r["60-90"],
-		"91+": r["91+"],
-		Page: r.Page,
-		RawLine: r.RawLine,
-		"Needs Review": r["Needs Review"],
-		"Customer Name_Corrected": null,
-		Type_Corrected: null,
-		Date_Corrected: null,
-		"0-30_Corrected": null,
-		"31-45_Corrected": null,
-		"45-60_Corrected": null,
-		"60-90_Corrected": null,
-		"91+_Corrected": null,
-		"Review Comments": "",
-	}));
 
 	const parsed: ArRow[] = rawRows.map((r) => ({
 		"Customer ID": r["Customer ID"],
@@ -514,8 +574,7 @@ export function parseArDocument(
 		"Needs Review": r["Needs Review"],
 	}));
 
-	const withTotals = appendArTotals(parsed);
-	return { parsed: withTotals, review, appliedCorrections: applied };
+	return appendArTotals(parsed);
 }
 
 export function appendArTotals(rows: ArRow[]): ArRow[] {

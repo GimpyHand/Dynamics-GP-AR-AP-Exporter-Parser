@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { appendArTotals, parseArDocument } from "../src/lib/parse/ar";
-import { rowSignature, buildDocKey, emptyCorrections } from "../src/lib/parse/corrections";
 import type { PdfDocument } from "../src/lib/parse/pdf";
 
 function textDoc(text: string): PdfDocument {
@@ -34,31 +33,19 @@ function textDoc(text: string): PdfDocument {
 	};
 }
 
-describe("corrections helpers", () => {
-	test("signature stable", () => {
-		const a = rowSignature("INV-1", "2025-01-01", "C1", "raw");
-		const b = rowSignature("INV-1", "2025-01-01", "C1", "raw");
-		expect(a).toBe(b);
-		expect(buildDocKey("INV-1", "01/01/2025", "C1")).toContain("INV-1");
-	});
-});
-
 describe("parseArDocument", () => {
 	test("parses customer header and doc row with date-based bucket", () => {
 		const doc = textDoc(`
 CUST01    Acme Customer Corp
 INV1001 Invoice 01/15/2025 $250.00
 `);
-		const { parsed, review } = parseArDocument(doc, {
+		const parsed = parseArDocument(doc, {
 			fileName: "April 30, 2025 Aged AR Listing.pdf",
-			corrections: emptyCorrections(),
 		});
-		// last row is Totals
 		const data = parsed.filter((r) => r["Customer ID"] !== "Totals");
 		expect(data.length).toBeGreaterThanOrEqual(1);
 		expect(data[0]["Document Number"]).toBe("INV1001");
 		expect(data[0]["Customer ID"]).toBe("CUST01");
-		expect(review.length).toBe(data.length);
 	});
 });
 
@@ -83,5 +70,6 @@ describe("appendArTotals", () => {
 		expect(out[1]["Customer ID"]).toBe("Totals");
 		expect(out[1]["0-30"]).toBe(10);
 		expect(out[1]["31-45"]).toBe(20);
+		expect(out[1].Date).toBe("30");
 	});
 });

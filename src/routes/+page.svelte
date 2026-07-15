@@ -2,10 +2,11 @@
 	import { base } from "$app/paths";
 	import AppHeader from "$lib/components/AppHeader.svelte";
 	import Button from "$lib/components/ui/button.svelte";
-	import Card from "$lib/components/ui/card.svelte";
+	import { pushToast } from "$lib/toast.svelte.ts";
 	import FileUp from "lucide-svelte/icons/file-up";
 	import Loader2 from "lucide-svelte/icons/loader-circle";
 	import Download from "lucide-svelte/icons/download";
+	import { formatCell, isTotalsRow } from "$lib/parse/preview";
 
 	type Mode = "AR" | "AP";
 
@@ -19,7 +20,6 @@
 		fileName: string;
 		xlsxBase64: string;
 		preview: Record<string, unknown>[];
-		appliedCorrections?: number;
 	} | null>(null);
 
 	function onFile(f: File | null) {
@@ -57,8 +57,8 @@
 				fileName: data.fileName,
 				xlsxBase64: data.xlsxBase64,
 				preview: data.preview || [],
-				appliedCorrections: data.appliedCorrections,
 			};
+			pushToast(`Rows exported: ${data.rows}`, data.fileName);
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -80,33 +80,16 @@
 		URL.revokeObjectURL(url);
 	}
 
-	async function ingestReview(f: File | null) {
-		if (!f) return;
-		const body = new FormData();
-		body.set("file", f);
-		const res = await fetch(`${base}/api/convert`, { method: "PUT", body });
-		const data = await res.json().catch(() => ({}));
-		if (!res.ok) {
-			errorMsg = data.message || "Failed to ingest review workbook";
-			return;
-		}
-		errorMsg = "";
-		alert(
-			data.updated
-				? `Corrections saved (${data.entries} entries).`
-				: "No corrections found in Review sheet.",
-		);
-	}
-
 	const previewCols = $derived(result?.preview?.[0] ? Object.keys(result.preview[0]) : []);
 </script>
 
-<AppHeader />
+<main class="mx-auto w-full px-5 py-0">
+	<AppHeader />
 
-<main class="w-full px-4 py-3 sm:px-6 sm:py-4">
-	<div class="mx-auto w-full max-w-xl">
-		<Card>
-			<div class="flex flex-col gap-5">
+	<section class="flex flex-col gap-4 mt-0 min-[1381px]:mt-[-150px]">
+		<div class="flex justify-center">
+			<div class="w-full max-w-xl rounded-2xl bg-white p-4 shadow-lg shadow-slate-200/60 sm:p-6">
+				<div class="flex flex-col gap-4">
 				<section>
 					<p class="mb-2 text-sm font-medium">Report type</p>
 					<div class="flex flex-wrap gap-4" role="radiogroup" aria-label="Report type">
@@ -187,7 +170,7 @@
 					{#if result}
 						<Button variant="secondary" onclick={download}>
 							<Download class="h-4 w-4" />
-							Download Excel
+							Download
 						</Button>
 					{/if}
 				</div>
@@ -195,63 +178,34 @@
 				{#if errorMsg}
 					<p class="text-sm font-medium text-destructive" role="alert">{errorMsg}</p>
 				{/if}
-
-				{#if mode === "AR"}
-					<section class="border-t border-border pt-4">
-						<p class="mb-2 text-sm font-medium">Train AR corrections (optional)</p>
-						<p class="mb-3 text-xs text-muted-foreground">
-							Upload a <code>*_Parsed_Reviewed.xlsx</code> with filled
-							<code>*_Corrected</code> columns. Fixes apply on future AR converts.
-						</p>
-						<label class="cursor-pointer">
-							<span
-								class="inline-flex min-h-9 items-center rounded-md border border-border bg-card px-4 py-2 text-sm font-semibold shadow-sm hover:bg-muted"
-							>
-								Upload reviewed workbook
-							</span>
-							<input
-								type="file"
-								accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-								class="sr-only"
-								onchange={(e) => ingestReview(e.currentTarget.files?.[0] ?? null)}
-							/>
-						</label>
-					</section>
-				{/if}
+				</div>
 			</div>
-		</Card>
-	</div>
+		</div>
 
-	{#if result}
+	{#if result && result.preview.length > 0}
 		<div class="mt-6 flex flex-col gap-4">
-			<div class="rounded-xl border border-border bg-card p-4 shadow-sm">
-				<p class="text-sm font-semibold text-foreground">
-					Rows exported: {result.rows}
-				</p>
-				{#if result.appliedCorrections}
-					<p class="mt-1 text-xs text-muted-foreground">
-						Applied {result.appliedCorrections} saved correction(s).
-					</p>
-				{/if}
-				<p class="mt-1 text-xs text-muted-foreground">{result.fileName}</p>
-			</div>
-
-			{#if result.preview.length}
-				<div class="overflow-x-auto rounded-2xl border border-border bg-card shadow-lg shadow-[#bbbdc0]/60">
-					<table class="min-w-full text-sm">
-						<thead class="table-head sticky top-0">
-							<tr>
-								{#each previewCols as col}
-									<th>{col}</th>
-								{/each}
-							</tr>
-						</thead>
+			<div class="overflow-x-auto rounded-2xl bg-white p-4 shadow-lg shadow-slate-200/60">
+				<table class="w-full min-w-[960px] border-collapse text-left text-sm">
+					<thead
+						class="sticky top-0 bg-slate-50 text-xs uppercase tracking-[0.2em] text-slate-400 whitespace-nowrap"
+					>
+						<tr>
+							{#each previewCols as col}
+								<th scope="col" class="px-4 py-3 text-center text-brand-navy">{col}</th>
+							{/each}
+						</tr>
+					</thead>
 						<tbody>
 							{#each result.preview as row}
-								<tr class="border-t border-border">
+								{@const totals = isTotalsRow(row, mode)}
+								<tr
+									class="{totals
+										? 'border-t-2 border-slate-300 font-bold text-brand-navy'
+										: 'border-t border-border text-slate-600'}"
+								>
 									{#each previewCols as col}
-										<td class="px-4 py-3 whitespace-nowrap">
-											{row[col] ?? ""}
+										<td class="px-4 py-3 whitespace-nowrap text-center">
+											{formatCell(col, row[col], row, mode)}
 										</td>
 									{/each}
 								</tr>
@@ -259,7 +213,7 @@
 						</tbody>
 					</table>
 				</div>
-			{/if}
 		</div>
 	{/if}
+	</section>
 </main>

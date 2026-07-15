@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import type { ApRow } from "./ap";
-import type { ArRow, ArReviewRow } from "./ar";
+import type { ArRow } from "./ar";
 
 const AP_MONEY = ["Total", "Current Period", "31-60 Days", "61-90 Days", "91 and Over"];
 const AR_MONEY = ["0-30", "31-45", "45-60", "60-90", "91+"];
@@ -37,6 +37,21 @@ function applyMoneyFormats(ws: XLSX.WorkSheet, rows: Record<string, unknown>[], 
 	}
 }
 
+function applyArTotalsGrand(ws: XLSX.WorkSheet, rows: Record<string, unknown>[]) {
+	if (!rows.length || rows[rows.length - 1]["Customer ID"] !== "Totals") return;
+	const cols = Object.keys(rows[0]);
+	const dateIdx = cols.indexOf("Date");
+	if (dateIdx < 0) return;
+	const addr = XLSX.utils.encode_cell({ r: rows.length, c: dateIdx });
+	const cell = ws[addr];
+	if (!cell) return;
+	const n = typeof cell.v === "number" ? cell.v : Number(String(cell.v ?? "").replace(/[,$]/g, ""));
+	if (Number.isNaN(n)) return;
+	cell.v = n;
+	cell.t = "n";
+	cell.z = '$#,##0.00;[Red]-$#,##0.00';
+}
+
 export function buildApWorkbook(rows: ApRow[]): ArrayBuffer {
 	const wb = XLSX.utils.book_new();
 	const data = rows as unknown as Record<string, unknown>[];
@@ -46,20 +61,13 @@ export function buildApWorkbook(rows: ApRow[]): ArrayBuffer {
 	return XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
 }
 
-export function buildArWorkbook(parsed: ArRow[], review: ArReviewRow[]): ArrayBuffer {
+export function buildArWorkbook(rows: ArRow[]): ArrayBuffer {
 	const wb = XLSX.utils.book_new();
-	const parsedData = parsed as unknown as Record<string, unknown>[];
-	const wsParsed = sheetFromRows(parsedData, "Parsed");
-	applyMoneyFormats(wsParsed, parsedData, AR_MONEY);
-	XLSX.utils.book_append_sheet(wb, wsParsed, "Parsed");
-
-	if (review.length) {
-		const reviewData = review as unknown as Record<string, unknown>[];
-		const wsReview = sheetFromRows(reviewData, "Review");
-		applyMoneyFormats(wsReview, reviewData, AR_MONEY);
-		XLSX.utils.book_append_sheet(wb, wsReview, "Review");
-	}
-
+	const data = rows as unknown as Record<string, unknown>[];
+	const ws = sheetFromRows(data, "Parsed");
+	applyMoneyFormats(ws, data, AR_MONEY);
+	applyArTotalsGrand(ws, data);
+	XLSX.utils.book_append_sheet(wb, ws, "Parsed");
 	return XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
 }
 

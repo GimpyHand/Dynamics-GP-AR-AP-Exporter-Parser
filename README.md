@@ -33,7 +33,6 @@ BASE_PATH=/gp-convert bun run build   # prod behind nginx
 1. Choose **Detailed (AR)** or **Summary (AP)**
 2. Upload a GP aged trial balance PDF
 3. Convert → preview → download `{name}_Parsed.xlsx`
-4. AR only: upload `*_Parsed_Reviewed.xlsx` to train corrections (`data/ar_corrections.json`)
 
 ## Production (devops)
 
