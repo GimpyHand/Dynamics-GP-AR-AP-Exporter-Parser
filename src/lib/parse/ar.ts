@@ -76,10 +76,17 @@ function detectColumnCenters(lines: PdfLine[]): Partial<Record<BucketLabel, numb
 	return centers;
 }
 
-function isHyphenMergedAmount(text: string): boolean {
-	return /^(\(?-?\$?\d{1,3}(?:,\d{3})*\.\d{2})-(-?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?)$/.test(
-		text,
-	);
+
+function detectCentersFromGrandTotalLine(lines: PdfLine[]): Partial<Record<BucketLabel, number>> {
+	for (const { words, text } of lines) {
+		if (!/Grand.*Totals:/i.test(text)) continue;
+		const spans = collectAmountSpans(words, "x1", true);
+		if (spans.length < 6) continue;
+		const out: Partial<Record<BucketLabel, number>> = {};
+		for (let i = 0; i < 5; i++) out[BUCKET_ORDER[i]] = spans[i + 1][1];
+		return out;
+	}
+	return {};
 }
 
 function detectCentersFromTotalsLines(lines: PdfLine[]): Partial<Record<BucketLabel, number>> {
@@ -93,15 +100,9 @@ function detectCentersFromTotalsLines(lines: PdfLine[]): Partial<Record<BucketLa
 	for (const { words, text } of lines) {
 		const t = text.trim();
 		if (!/^Totals:/i.test(t)) continue;
-		// Do not split hyphen-merged tokens — one PDF cell = one aging column.
-		const spans = collectAmountSpans(words, "x1", false);
-		// Five-span customer totals omit 91+ and mis-map hyphen cells; use six-span lines only.
+		const spans = collectAmountSpans(words, "x1", true);
 		if (spans.length < 6) continue;
-		const pushCenter = (i: number, x: number, text: string) => {
-			if (isHyphenMergedAmount(text)) return;
-			if (i >= 0 && i < 5) acc[BUCKET_ORDER[i]].push(x);
-		};
-		for (let i = 0; i < 5; i++) pushCenter(i, spans[i + 1][1], spans[i + 1][0]);
+		for (let i = 0; i < 5; i++) acc[BUCKET_ORDER[i]].push(spans[i + 1][1]);
 	}
 	const out: Partial<Record<BucketLabel, number>> = {};
 	for (const lbl of BUCKET_ORDER) {
@@ -224,31 +225,10 @@ function collectAmountWords(words: PdfWord[], splitHyphen = true): Array<{ text:
 
 function pmtAgingBucketX(
 	amountWords: Array<{ text: string; x0: number; x1: number }>,
-	bucketForX: (xc: number) => BucketLabel | null,
-	bucketBounds: Array<[BucketLabel, [number, number]]> | null,
 ): number {
-	if (amountWords.length < 2) return amountWords[amountWords.length - 1]?.x1 ?? 0;
-	const v0 = parseMoney(amountWords[0]!.text);
-	const v1 = parseMoney(amountWords[1]!.text);
-	if (v0 == null || v0 === 0 || v0 !== v1) return amountWords[1]!.x1;
-	const x0 = amountWords[1]!.x0;
-	const x1 = amountWords[1]!.x1;
-	const labelAt = (x: number): BucketLabel | null => {
-		if (bucketBounds) {
-			for (const [lbl, [L, R]] of bucketBounds) {
-				if (L <= x && x <= R) return lbl;
-			}
-		}
-		return bucketForX(x);
-	};
-	const b0 = labelAt(x0);
-	const b1 = labelAt(x1);
-	if (b0 === "0-30" && b1 === "31-45") return x0;
-	if (b0 === "31-45" && b1 === "45-60") {
-		// Wide payment cells span two columns; left edge distinguishes 31-45 vs 45-60.
-		return x0 < x1 - 50 ? x0 : x1;
-	}
-	return x1;
+	// Duplicate doc-total + aging amount; ignore trailing $0.00 placeholders in 91+ column.
+	if (amountWords.length >= 2) return amountWords[1]!.x1;
+	return amountWords[amountWords.length - 1]?.x1 ?? 0;
 }
 
 function assignBucketAmounts(
@@ -273,22 +253,24 @@ function assignBucketAmounts(
 	const bucketNearest = nearestCenters ? bucketForNearest(nearestCenters) : null;
 
 	const bucketForX = (xc: number): BucketLabel | null => {
-		if (bucketNearest) return bucketNearest(xc);
-		if (!bucketBounds) return null;
-		for (const [lbl, [L, R]] of bucketBounds) {
-			if (L <= xc && xc <= R) return lbl;
-		}
-		let best: BucketLabel | null = null;
-		let bestDist = Infinity;
-		for (const [lbl, [L, R]] of bucketBounds) {
-			const mid = (L + R) / 2;
-			const d = Math.abs(mid - xc);
-			if (d < bestDist) {
-				bestDist = d;
-				best = lbl;
+		if (bucketBounds) {
+			for (const [lbl, [L, R]] of bucketBounds) {
+				if (L <= xc && xc <= R) return lbl;
 			}
+			let best: BucketLabel | null = null;
+			let bestDist = Infinity;
+			for (const [lbl, [L, R]] of bucketBounds) {
+				const mid = (L + R) / 2;
+				const d = Math.abs(mid - xc);
+				if (d < bestDist) {
+					bestDist = d;
+					best = lbl;
+				}
+			}
+			return best;
 		}
-		return best;
+		if (bucketNearest) return bucketForNearest(bucketNearest)(xc);
+		return null;
 	};
 
 	const applyDateFallback = (primary: string) => {
@@ -304,17 +286,8 @@ function assignBucketAmounts(
 			const v0 = parseMoney(amountWords[0]!.text);
 			const v1 = parseMoney(amountWords[1]!.text);
 			if (v0 != null && v0 !== 0 && v0 === v1) {
-				const agingX = pmtAgingBucketX(amountWords, bucketForX, bucketBounds);
-				let b: BucketLabel | null = null;
-				if (bucketBounds) {
-					for (const [lbl, [L, R]] of bucketBounds) {
-						if (L <= agingX && agingX <= R) {
-							b = lbl;
-							break;
-						}
-					}
-				}
-				b ??= bucketForX(agingX);
+				const agingX = pmtAgingBucketX(amountWords);
+				const b = bucketForX(agingX);
 				if (b) {
 					assigned[b] = amountWords[1]!.text;
 					return assigned;
@@ -327,6 +300,20 @@ function assignBucketAmounts(
 			const v = parseMoney(t);
 			return v != null && v !== 0;
 		});
+
+		if (restNonZero.length === 0 && amounts.length >= 1) {
+			const [val, xc] = amounts[0]!;
+			const v = parseMoney(val);
+			// Single amount in an aging column (no separate document-total duplicate).
+			if (v != null && v !== 0 && xc > 300) {
+				const b = bucketForX(xc);
+				if (b) {
+					assigned[b] = val;
+					return assigned;
+				}
+			}
+		}
+
 		if (restNonZero.length >= 2) {
 			const vals = restNonZero.map(([t]) => parseMoney(t));
 			const allSame = vals.every((v) => v === vals[0]);
@@ -349,6 +336,16 @@ function assignBucketAmounts(
 			return v != null && v !== 0;
 		});
 		if (nonzeros.length) return assigned;
+		// Payment/credit with one aging-column amount (no duplicate doc total).
+		for (const [val, xc] of rest) {
+			const v = parseMoney(val);
+			if (v == null || v === 0) continue;
+			const b = bucketForX(xc);
+			if (b) {
+				assigned[b] = val;
+				return assigned;
+			}
+		}
 		const primary = amounts[1]?.[0] ?? amounts[0]?.[0] ?? "";
 		applyDateFallback(primary);
 		return cols;
@@ -528,9 +525,13 @@ export function parseArDocument(
 	}
 
 	const allLines = doc.pages.flatMap((p) => p.lines);
+	const grandCenters = detectCentersFromGrandTotalLine(allLines);
 	const totalsCenters = detectCentersFromTotalsLines(allLines);
 
-	const globalCenters: Partial<Record<BucketLabel, number>> = { ...totalsCenters };
+	const globalCenters: Partial<Record<BucketLabel, number>> = {
+		...totalsCenters,
+		...grandCenters,
+	};
 	for (const lbl of BUCKET_ORDER) {
 		if (globalCenters[lbl] != null) continue;
 		if (centersAccum[lbl].length) globalCenters[lbl] = median(centersAccum[lbl]);
@@ -558,8 +559,7 @@ export function parseArDocument(
 		}
 	}
 
-	const globalBounds = buildBucketBounds(globalCenters);
-	const rawRows: RawAr[] = [];
+	const globalBounds = buildBucketBounds(globalCenters);	const rawRows: RawAr[] = [];
 	let currentCustomerId: string | null = null;
 	let currentCustomerName: string | null = null;
 	let awaitingName = false;
@@ -568,11 +568,13 @@ export function parseArDocument(
 		const localCenters = detectColumnCenters(page.lines);
 		const pageTotalsCenters = detectCentersFromTotalsLines(page.lines);
 		const bucketBounds =
-			buildBucketBounds(pageTotalsCenters) ??
-			globalBounds ??
-			buildBucketBounds(localCenters);
+			globalBounds ?? buildBucketBounds(pageTotalsCenters) ?? buildBucketBounds(localCenters);
 		const bucketNearest =
-			Object.keys(pageTotalsCenters).length >= 4 ? pageTotalsCenters : globalCenters;
+			Object.keys(grandCenters).length >= 4
+				? grandCenters
+				: Object.keys(pageTotalsCenters).length >= 4
+					? pageTotalsCenters
+					: globalCenters;
 		const mergedLines = mergeContinuationLines(page.lines);
 
 		for (const line of mergedLines) {
@@ -628,6 +630,9 @@ export function parseArDocument(
 			const tokens = lineStripped.split(/\s+/);
 			if (!tokens.length || !docidRe.test(tokens[0])) continue;
 
+			const docNumber = tokens[0];
+			if (currentCustomerId && docNumber === currentCustomerId) continue;
+
 			let dateIdx: number | null = null;
 			let docDate: string | null = null;
 			for (let i = 0; i < tokens.length; i++) {
@@ -652,7 +657,6 @@ export function parseArDocument(
 			}
 			if (dateIdx == null || !docDate) continue;
 
-			const docNumber = tokens[0];
 			const docType = tokens.slice(1, dateIdx).join(" ").trim();
 			const bucketCols = assignBucketAmounts(
 				line.words,
