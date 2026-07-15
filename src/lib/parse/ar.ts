@@ -76,6 +76,12 @@ function detectColumnCenters(lines: PdfLine[]): Partial<Record<BucketLabel, numb
 	return centers;
 }
 
+function isHyphenMergedAmount(text: string): boolean {
+	return /^(\(?-?\$?\d{1,3}(?:,\d{3})*\.\d{2})-(-?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?)$/.test(
+		text,
+	);
+}
+
 function detectCentersFromTotalsLines(lines: PdfLine[]): Partial<Record<BucketLabel, number>> {
 	const acc: Record<BucketLabel, number[]> = {
 		"0-30": [],
@@ -87,12 +93,15 @@ function detectCentersFromTotalsLines(lines: PdfLine[]): Partial<Record<BucketLa
 	for (const { words, text } of lines) {
 		const t = text.trim();
 		if (!/^Totals:/i.test(t)) continue;
-		const spans = collectAmountSpans(words, "x1");
-		if (spans.length >= 6) {
-			for (let i = 0; i < 5; i++) acc[BUCKET_ORDER[i]].push(spans[i + 1][1]);
-		} else if (spans.length >= 5) {
-			for (let i = 0; i < 5; i++) acc[BUCKET_ORDER[i]].push(spans[i][1]);
-		}
+		// Do not split hyphen-merged tokens — one PDF cell = one aging column.
+		const spans = collectAmountSpans(words, "x1", false);
+		// Five-span customer totals omit 91+ and mis-map hyphen cells; use six-span lines only.
+		if (spans.length < 6) continue;
+		const pushCenter = (i: number, x: number, text: string) => {
+			if (isHyphenMergedAmount(text)) return;
+			if (i >= 0 && i < 5) acc[BUCKET_ORDER[i]].push(x);
+		};
+		for (let i = 0; i < 5; i++) pushCenter(i, spans[i + 1][1], spans[i + 1][0]);
 	}
 	const out: Partial<Record<BucketLabel, number>> = {};
 	for (const lbl of BUCKET_ORDER) {
@@ -162,6 +171,86 @@ function bucketForNearest(
 	};
 }
 
+function collectAmountWords(words: PdfWord[], splitHyphen = true): Array<{ text: string; x0: number; x1: number }> {
+	const spans: Array<{ text: string; x0: number; x1: number }> = [];
+	let i = 0;
+	const n = words.length;
+	while (i < n) {
+		const t = words[i].text;
+		const hyphenMoney =
+			splitHyphen &&
+			t.match(/^(\(?-?\$?\d{1,3}(?:,\d{3})*\.\d{2})-(-?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?)$/);
+		if (hyphenMoney) {
+			const w = words[i];
+			let second = hyphenMoney[2];
+			if (t.includes(".00-$") && !second.startsWith("-") && !second.startsWith("(")) {
+				second = `-${second}`;
+			}
+			const totalLen = t.length;
+			const splitX = w.x0 + (w.x1 - w.x0) * (hyphenMoney[1].length / totalLen);
+			spans.push({ text: hyphenMoney[1], x0: w.x0, x1: splitX });
+			spans.push({ text: second, x0: splitX, x1: w.x1 });
+			i++;
+			continue;
+		}
+		if (
+			moneyRe.test(t) &&
+			(new RegExp(`^${moneyRe.source}$`).test(t) ||
+				/^(\(?-?\$?\d{1,3}(?:,\d{3})*\.\d{2})-(-?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?)$/.test(t))
+		) {
+			spans.push({ text: t, x0: words[i].x0, x1: words[i].x1 });
+			i++;
+			continue;
+		}
+		if (
+			(t === "(" || t === "-") &&
+			i + 1 < n &&
+			new RegExp(`^${moneyRe.source}$`).test(words[i + 1].text)
+		) {
+			let text = t + words[i + 1].text;
+			let j = i + 1;
+			if (t === "(" && j + 1 < n && words[j + 1].text === ")") {
+				text += ")";
+				j++;
+			}
+			spans.push({ text, x0: words[i].x0, x1: words[j].x1 });
+			i = j + 1;
+			continue;
+		}
+		i++;
+	}
+	return spans;
+}
+
+function pmtAgingBucketX(
+	amountWords: Array<{ text: string; x0: number; x1: number }>,
+	bucketForX: (xc: number) => BucketLabel | null,
+	bucketBounds: Array<[BucketLabel, [number, number]]> | null,
+): number {
+	if (amountWords.length < 2) return amountWords[amountWords.length - 1]?.x1 ?? 0;
+	const v0 = parseMoney(amountWords[0]!.text);
+	const v1 = parseMoney(amountWords[1]!.text);
+	if (v0 == null || v0 === 0 || v0 !== v1) return amountWords[1]!.x1;
+	const x0 = amountWords[1]!.x0;
+	const x1 = amountWords[1]!.x1;
+	const labelAt = (x: number): BucketLabel | null => {
+		if (bucketBounds) {
+			for (const [lbl, [L, R]] of bucketBounds) {
+				if (L <= x && x <= R) return lbl;
+			}
+		}
+		return bucketForX(x);
+	};
+	const b0 = labelAt(x0);
+	const b1 = labelAt(x1);
+	if (b0 === "0-30" && b1 === "31-45") return x0;
+	if (b0 === "31-45" && b1 === "45-60") {
+		// Wide payment cells span two columns; left edge distinguishes 31-45 vs 45-60.
+		return x0 < x1 - 50 ? x0 : x1;
+	}
+	return x1;
+}
+
 function assignBucketAmounts(
 	words: PdfWord[],
 	tokens: string[],
@@ -169,9 +258,12 @@ function assignBucketAmounts(
 	reportEnd: Date | null,
 	bucketBounds: Array<[BucketLabel, [number, number]]> | null,
 	nearestCenters: Partial<Record<BucketLabel, number>> | null = null,
+	docType = "",
 ): Record<BucketLabel, string> {
 	const cols = emptyBucketStrings();
-	let amounts = collectAmountSpans(words, "x1");
+	const amountWords = collectAmountWords(words);
+	let amounts: Array<[string, number]> = amountWords.map((w) => [w.text, w.x1]);
+	const isPmt = docType.trim().toUpperCase() === "PMT";
 	if (amounts.length === 0) {
 		for (const tok of tokens) {
 			if (new RegExp(`^${moneyRe.source}$`).test(tok)) amounts.push([tok, 0]);
@@ -207,7 +299,48 @@ function assignBucketAmounts(
 
 	if (amounts.length >= 2 && (bucketBounds || bucketNearest)) {
 		const assigned = emptyBucketStrings();
-		for (const [val, xc] of amounts.slice(1)) {
+
+		if (isPmt && amountWords.length >= 2) {
+			const v0 = parseMoney(amountWords[0]!.text);
+			const v1 = parseMoney(amountWords[1]!.text);
+			if (v0 != null && v0 !== 0 && v0 === v1) {
+				const agingX = pmtAgingBucketX(amountWords, bucketForX, bucketBounds);
+				let b: BucketLabel | null = null;
+				if (bucketBounds) {
+					for (const [lbl, [L, R]] of bucketBounds) {
+						if (L <= agingX && agingX <= R) {
+							b = lbl;
+							break;
+						}
+					}
+				}
+				b ??= bucketForX(agingX);
+				if (b) {
+					assigned[b] = amountWords[1]!.text;
+					return assigned;
+				}
+			}
+		}
+
+		const rest = amounts.slice(1);
+		const restNonZero = rest.filter(([t]) => {
+			const v = parseMoney(t);
+			return v != null && v !== 0;
+		});
+		if (restNonZero.length >= 2) {
+			const vals = restNonZero.map(([t]) => parseMoney(t));
+			const allSame = vals.every((v) => v === vals[0]);
+			if (allSame) {
+				// Aging amount is the rightmost duplicate; left copy is document total.
+				const [, xc] = restNonZero[restNonZero.length - 1]!;
+				const b = bucketForX(xc);
+				if (b) {
+					assigned[b] = restNonZero[restNonZero.length - 1]![0];
+					return assigned;
+				}
+			}
+		}
+		for (const [val, xc] of rest) {
 			const b = bucketForX(xc);
 			if (b && !assigned[b]) assigned[b] = val;
 		}
@@ -251,6 +384,7 @@ function buildBucketBounds(
 function collectAmountSpans(
 	words: PdfWord[],
 	pos: "x0" | "xc" | "x1" = "xc",
+	splitHyphen = true,
 ): Array<[string, number]> {
 	const spans: Array<[string, number]> = [];
 	let i = 0;
@@ -258,7 +392,9 @@ function collectAmountSpans(
 	const px = (w: PdfWord) => (pos === "x0" ? w.x0 : pos === "x1" ? w.x1 : w.xc);
 	while (i < n) {
 		const t = words[i].text;
-		const hyphenMoney = t.match(/^(\(?-?\$?\d{1,3}(?:,\d{3})*\.\d{2})-(-?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?)$/);
+		const hyphenMoney =
+			splitHyphen &&
+			t.match(/^(\(?-?\$?\d{1,3}(?:,\d{3})*\.\d{2})-(-?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?)$/);
 		if (hyphenMoney) {
 			const w = words[i];
 			let first = hyphenMoney[1];
@@ -274,7 +410,11 @@ function collectAmountSpans(
 			i++;
 			continue;
 		}
-		if (moneyRe.test(t) && new RegExp(`^${moneyRe.source}$`).test(t)) {
+		if (
+			moneyRe.test(t) &&
+			(new RegExp(`^${moneyRe.source}$`).test(t) ||
+				/^(\(?-?\$?\d{1,3}(?:,\d{3})*\.\d{2})-(-?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?)$/.test(t))
+		) {
 			spans.push([t, px(words[i])]);
 			i++;
 			continue;
@@ -521,6 +661,7 @@ export function parseArDocument(
 				reportEnd,
 				bucketBounds,
 				bucketNearest,
+				docType,
 			);
 
 			rawRows.push({
