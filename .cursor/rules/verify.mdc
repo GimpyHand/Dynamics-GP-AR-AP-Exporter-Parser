@@ -1,0 +1,36 @@
+---
+description: Run project verification before declaring work complete — tests, build, Fizzy, Brain log
+alwaysApply: true
+---
+
+# Verify before done
+
+**Hand off the check** — never mark work complete from a successful edit alone.
+
+## Before saying "done" or closing a Fizzy card
+
+1. Read repo `package.json` scripts — run applicable commands from **working copy** (`/home/alex/code/<repo>/`, not exFAT Gimpy path).
+2. Default order (skip if script missing):
+
+```bash
+bun run typecheck   # or: bunx tsc --noEmit
+bun run test
+bun run build
+```
+
+3. UI changes: confirm in browser or note why not (headless OK if tests cover it).
+4. If `fizzy_card` in Brain project note → `progress` comment + complete step; close card only when **Definition of done** in project note is satisfied.
+5. Substantive Brain vault edit → one line in `log.md`.
+6. **Daily note** — create or update `05-Daily/YYYY-MM-DD.md` (today, local date) when session touches a project, ingest, or vault workflow. Add done tasks + projects touched; carry forward open items.
+
+## Definition of done
+
+Project note `01-Projects/<name>.md` should have `## Definition of done` — agent checks each item before close.
+
+## Failures
+
+Fix and re-run verification. Do not hand back partial work as complete.
+
+## Related
+
+- [[agent-loops]] · [[fizzy-support-tickets]] · `00-Meta/scripts/fizzy-ticket.ts`

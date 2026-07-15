@@ -1,0 +1,30 @@
+---
+description: Use improve skill for codebase audits and handoff plans — advisor only, never implements
+alwaysApply: true
+---
+
+# Improve (shadcn)
+
+Read **`improve` skill** (`~/.agents/skills/improve/`) when user asks to audit, improve, review, or plan work across the codebase — or invokes `/improve`.
+
+Source: [shadcn/improve](https://github.com/shadcn/improve) · install: `bunx skills add shadcn/improve -a cursor -g -y` · wiki: [[improve]]
+
+## When to read the skill
+
+- `/improve`, `/improve quick`, `/improve deep`, `/improve branch`, `/improve security`, etc.
+- "Audit this repo", tech-debt sweep, pre-PR review, security/perf pass
+- Multi-step refactors — **plan first** in `plans/`, then implement separately
+- User wants handoff specs for a cheaper executor (`/improve execute`, `/improve plan`)
+
+## Hard rules (skill enforces)
+
+- **Never modify source** — only write under `plans/` (or `advisor-plans/` if `plans/` is taken)
+- **Never mutate working tree** — read-only analysis; executors use disposable worktrees
+- **Decline direct implementation** — point at the plan or offer `execute`
+
+## Typical flow
+
+1. `/improve` or `/improve quick` → findings table
+2. User picks findings → plans land in `plans/`
+3. Another agent (or `/improve execute`) implements from plan
+4. `/improve reconcile` refreshes backlog
