@@ -19,7 +19,7 @@ export function dismissToast(id: string) {
 }
 
 export function pushToast(title: string, detail?: string) {
-	const id = crypto.randomUUID();
+	const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 	toasts = [...toasts, { id, title, detail }];
 	timers.set(
 		id,
