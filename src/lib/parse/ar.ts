@@ -13,7 +13,6 @@ export type ArRow = {
 	"60-90": number | null;
 	"91+": number | null;
 	Page: number;
-	"Needs Review"?: boolean;
 };
 
 const dateRe = /(?:\d{4}[-\/]\d{2}[-\/]\d{2}|\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4})/;
@@ -700,10 +699,6 @@ export function parseArDocument(
 		}
 	}
 
-	for (const r of rawRows) {
-		r["Needs Review"] = Boolean(r["Customer ID"] && !r["Customer Name"]);
-	}
-
 	const parsed: ArRow[] = rawRows.map((r) => ({
 		"Customer ID": r["Customer ID"],
 		"Customer Name": r["Customer Name"],
@@ -716,7 +711,6 @@ export function parseArDocument(
 		"60-90": r["60-90"],
 		"91+": r["91+"],
 		Page: r.Page,
-		"Needs Review": r["Needs Review"],
 	}));
 
 	return appendArTotals(parsed);
