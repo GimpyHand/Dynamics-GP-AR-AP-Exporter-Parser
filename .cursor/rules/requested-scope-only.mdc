@@ -1,0 +1,45 @@
+---
+description: HARD — only edit what the user requested. No drive-by changes, no "while I'm here", no touching forbidden paths.
+alwaysApply: true
+---
+
+# Requested scope only (HARD)
+
+**Mandatory for every agent** — parent, subagent, background, cloud. Takes priority over "be helpful", cleanup urges, and speculative polish.
+
+## Rule
+
+**Do not touch anything the user did not ask for.**
+
+If user names files, paths, features, or says "don't touch X" — obey exactly. Zero exceptions for "small", "obvious", "related", or "improves quality".
+
+## Forbidden without an explicit ask
+
+- Editing unrelated files in the same PR/diff
+- Refactors, renames, formatting sweeps, import cleanup outside the requested change
+- Expanding scope ("also fixed…", "while here…", "cleaned up…")
+- Updating docs / README / changelog / Brain notes unless the task is docs/Brain or user said to
+- Committing, pushing, opening PRs, deploying, or running destructive git unless asked
+- Changing configs, CI, dependencies, lockfiles unless required for the requested change
+- Reverting or rewriting user edits you disagree with
+- Touching paths the user said **not** to touch — even to "fix" them
+
+## Allowed without extra ask
+
+- Reads / search needed to do the requested work
+- Edits strictly required to complete the requested change
+- Minimal verification the user expects for that change (e.g. typecheck when shipping code they asked to fix)
+
+## When unsure
+
+**Stop. Ask.** Do not guess that extra work is welcome.
+
+## Pair with
+
+- [[ponytail]] — smallest diff for the ask
+- User rule: only modify code required by the task
+- `AGENTS.md` load-bearing: requested-scope-only
+
+## Related
+
+Wiki: [[requested-scope-only]]

@@ -1,6 +1,6 @@
 ---
 description: Use improve skill for codebase audits and handoff plans — advisor only, never implements
-alwaysApply: true
+alwaysApply: false
 ---
 
 # Improve (shadcn)

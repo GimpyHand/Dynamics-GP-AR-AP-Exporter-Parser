@@ -1,0 +1,61 @@
+---
+description: Support tickets → Fizzy cards on correct board; progress via comments and steps; assign Alex Jessup
+alwaysApply: false
+---
+
+# Fizzy support tickets
+
+**New projects:** see `.cursor/rules/fizzy-project-onboarding.mdc` — confirm board + target date with user first.
+
+When user pastes **support ticket** details or asks to **track in Fizzy**:
+
+**If Freshdesk sync is running** — new Cadorath tickets auto-create Fizzy cards. For an existing ticket: `bun 00-Meta/scripts/fizzy-ticket.ts freshdesk-link --ticket ID`. See [[agent-loops]].
+
+**Manual path** (side projects, no Freshdesk, or sync down):
+1. Prefer script + [[fizzy-support-tickets]] — read full `fizzy` skill only if CLI unclear
+2. Run routing: `bun 00-Meta/scripts/fizzy-ticket.ts route --project <repo> --text "<ticket summary>"`
+3. Create card with **images in description** (never image-only comments):
+   ```bash
+   bun 00-Meta/scripts/fizzy-ticket.ts create --title "..." --body "..." --attach /path/to/screenshot.png [--attach more.png]
+   ```
+   - **Body = plain text only** — no markdown (`##`, `**`, backticks). Section titles: ALL CAPS line on its own. Bullets: `- ` prefix. Script → Fizzy Action Text rich text. Never paste HTML/markdown in `--body`.
+   - **`--attach`** embeds image(s) inline in the **card description** via Fizzy rich text.
+   - **Never** `fizzy comment create` for screenshots or email images — comments are progress notes only.
+   - Existing card needs image? `bun 00-Meta/scripts/fizzy-ticket.ts add-image --card N --attach PATH`
+4. **Always assigns Alex Jessup** (configured in `00-Meta/fizzy-boards.json`)
+5. Return `card` number + `fizzyUrl` to user; store in project note frontmatter: `fizzy_card: N`
+
+## While working the ticket
+
+After meaningful progress — **always** update Fizzy:
+
+```bash
+bun 00-Meta/scripts/fizzy-ticket.ts progress --card N --comment "what changed" [--complete-step "step substring"]
+```
+
+| Event | Action |
+|-------|--------|
+| Started investigation | `progress --comment "Investigating …"` |
+| Reproduced / root cause | `progress --comment "…" --complete-step "Triage"` |
+| Fix shipped | `progress --comment "Fix: …" --complete-step "Implement"` |
+| Verified | `progress --comment "Verified on …" --complete-step "Verify"` + `fizzy card close N` when **Definition of done** in project note is satisfied |
+| New subtask discovered | `step-add --card N --content "…"` |
+
+Use **comments** for narrative; **steps** for checklist. Complete steps when done.
+
+## Board routing
+
+Config: `00-Meta/fizzy-boards.json` · credentials: `00-Meta/fizzy.env` (see `environment-registry.md`)
+
+Default steps if none given: Triage & reproduce → Investigate → Implement fix → Verify & close
+
+## Do not
+
+- Create cards without assigning Alex
+- Skip Fizzy updates when user is working a tracked ticket (`fizzy_card` in note or card # in thread)
+- Put secrets in card body — reference file paths only
+- **Put images in comments** — use `--attach` on `create` or `add-image` on description
+
+## Related
+
+- [[fizzy]] · [[fizzy-cli]] · `00-Meta/scripts/fizzy-ticket.ts`

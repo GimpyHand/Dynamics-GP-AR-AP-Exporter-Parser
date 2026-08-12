@@ -1,0 +1,83 @@
+---
+description: New project → confirm Fizzy board with user, ask target date, track for reminders
+alwaysApply: false
+---
+
+# Fizzy project onboarding
+
+When a **new project** is added (`01-Projects/` note, new repo, or user says "new project"):
+
+## 0. PRD first (mandatory)
+
+Before board/date questions or any scaffold:
+
+1. Copy `03-Resources/templates/prd.md` → `01-Projects/<slug>-prd.md`
+2. Draft problem / goal / non-goals / must-haves / constraints
+3. Get user confirmation (or "ship with this draft")
+4. Mirror to `/home/alex/code/<slug>/docs/PRD.md` when repo exists
+
+Rule: `.cursor/rules/prd.mdc` · wiki: [[project-prd]]
+
+## Stop — ask user next (mandatory)
+
+Do **not** create project note, Fizzy card, or `projectBoardMap` entry until PRD is confirmed **and** user answers both:
+
+1. **Fizzy board** — use `AskQuestion` with options from:
+   ```bash
+   bun 00-Meta/scripts/fizzy-ticket.ts boards
+   ```
+   Present board **names**; user picks one. Do not guess from keywords alone.
+
+2. **Hopeful completion date** — ask in chat: *"What's the hopeful completion date? (YYYY-MM-DD)"*
+   - Required before Fizzy card / project note with tracking
+   - If user declines, note `fizzy_target_date: TBD` and skip Fizzy card until date set
+
+## After user confirms
+
+1. Create `01-Projects/<slug>.md` with frontmatter:
+   ```yaml
+   fizzy_board: <board-key>        # e.g. bralyx-digital
+   fizzy_target_date: YYYY-MM-DD   # hopeful completion
+   fizzy_card:                     # fill after create
+   ```
+
+2. Add to `00-Meta/fizzy-boards.json` → `projectBoardMap`:
+   ```json
+   "<project-slug>": "<board-key>"
+   ```
+
+3. Create Fizzy project card (user confirmed board + date):
+   ```bash
+   bun 00-Meta/scripts/fizzy-ticket.ts create \
+     --kind project \
+     --title "<Project title>" \
+     --body "<summary>" \
+     --project <slug> \
+     --board <board-key> \
+     --target-date YYYY-MM-DD
+   ```
+
+4. Write returned `card` to project note: `fizzy_card: N`
+
+5. Log in `log.md`
+
+## Reminders (when user asks)
+
+Triggers: "what's due", "remind me", "project deadlines", "overdue projects"
+
+```bash
+bun 00-Meta/scripts/fizzy-ticket.ts remind
+bun 00-Meta/scripts/fizzy-ticket.ts remind --days 30
+```
+
+Report **overdue** first, then **upcoming**. Include `fizzy_card` link when present. Proactively mention if target date passed and card still open.
+
+## Target date changes
+
+User changes date → update `fizzy_target_date` on project note + Fizzy:
+- `progress --card N --comment "Target date updated to YYYY-MM-DD"`
+- `step-add --card N --content "🎯 Target complete: YYYY-MM-DD"` (or note in comment)
+
+## Related
+
+- [[fizzy]] · [[fizzy-support-tickets]] · `00-Meta/scripts/fizzy-ticket.ts` · [[project-prd]]
